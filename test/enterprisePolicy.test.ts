@@ -346,24 +346,22 @@ test("development fails closed if Zotero cannot resolve a home directory", async
   assert.equal(enterpriseStatus().kind, "blocked");
 });
 
-test("manual model from Settings survives restart and skips discovery without changing the route", async () => {
+async function openSettings() {
   const { registerEnterprisePreferences } =
     await import("../src/modules/enterprisePreferences");
-  const prefs = new Map<string, string>();
-  Object.assign(globalThis, {
-    Zotero: {
-      Prefs: {
-        get: (name: string) => prefs.get(name),
-        set: (name: string, value: string) => prefs.set(name, value),
-      },
-    },
-  });
   let unload: () => void = () => {};
   const elements = Object.fromEntries(
-    ["model", "save", "refresh", "status", "provider"].map((name) => [
-      "llmforzotero-managed-" + name,
-      {},
-    ]),
+    [
+      "model",
+      "save",
+      "refresh",
+      "status",
+      "provider",
+      "key",
+      "apply-key",
+      "clear-key",
+      "key-status",
+    ].map((name) => ["llmforzotero-managed-" + name, {}]),
   );
   registerEnterprisePreferences({
     getElementById: (id: string) => elements[id],
@@ -373,6 +371,20 @@ test("manual model from Settings survives restart and skips discovery without ch
       },
     },
   } as unknown as Document);
+  return { elements, unload };
+}
+
+test("manual model from Settings survives restart and skips discovery without changing the route", async () => {
+  const prefs = new Map<string, string>();
+  Object.assign(globalThis, {
+    Zotero: {
+      Prefs: {
+        get: (name: string) => prefs.get(name),
+        set: (name: string, value: string) => prefs.set(name, value),
+      },
+    },
+  });
+  const { elements, unload } = await openSettings();
   const input = elements["llmforzotero-managed-model"] as HTMLInputElement;
   const save = elements["llmforzotero-managed-save"] as HTMLButtonElement;
   const refresh = elements["llmforzotero-managed-refresh"] as HTMLButtonElement;
@@ -437,4 +449,62 @@ test("a manual model cannot carry over to another approved endpoint", async () =
   assert.deepEqual(getRuntimeModelEntries(), []);
   await refreshManagedModelEntries();
   assert.equal(requests[0].url, "https://other.example.test/v1/models");
+});
+
+test("Settings applies a session key to discovery and chat, supports replacement and clearing, and forgets it on restart", async (t) => {
+  source = JSON.stringify({ ...policy, apiKey: "" });
+  await initializeEnterprisePolicy();
+  const { elements, unload } = await openSettings();
+  t.after(unload);
+  const input = elements["llmforzotero-managed-key"] as HTMLInputElement;
+  const apply = elements["llmforzotero-managed-apply-key"] as HTMLButtonElement;
+  const clear = elements["llmforzotero-managed-clear-key"] as HTMLButtonElement;
+  const auth = () =>
+    new Headers(requests.at(-1)?.init.headers).get("Authorization");
+  assert.equal(input.disabled, false);
+  input.value = "Bearer bad";
+  await apply.onclick!({} as MouseEvent);
+  assert.equal(requests.length, 0);
+  input.value = "personal-test-token";
+  await apply.onclick!({} as MouseEvent);
+  assert.equal(input.value, "");
+  assert.equal(auth(), "Bearer personal-test-token");
+  assert.equal(requests[0].url, apiBase + "/models");
+  assert.ok(
+    !JSON.stringify([
+      elements,
+      enterpriseStatus(),
+      getRuntimeModelEntries(),
+    ]).includes("personal-test-token"),
+  );
+  await callLLM({ prompt: "synthetic", apiKey: "ignored" });
+  assert.equal(auth(), "Bearer personal-test-token");
+  assert.equal(requests.at(-1)?.url, apiBase + "/chat/completions");
+  input.value = "replacement";
+  await apply.onclick!({} as MouseEvent);
+  assert.equal(auth(), "Bearer replacement");
+  await clear.onclick!({} as MouseEvent);
+  assert.equal(auth(), null);
+  input.value = "temporary";
+  await apply.onclick!({} as MouseEvent);
+  await initializeEnterprisePolicy();
+  await refreshManagedModelEntries();
+  assert.equal(auth(), null);
+});
+
+test("a policy key cannot be shown, replaced or cleared through user settings", async (t) => {
+  const { elements, unload } = await openSettings();
+  t.after(unload);
+  const input = elements["llmforzotero-managed-key"] as HTMLInputElement;
+  assert.equal(input.disabled, true);
+  assert.equal(input.value, "");
+  const { setEnterpriseSessionKey } =
+    await import("../src/utils/enterprisePolicy");
+  assert.throws(() => setEnterpriseSessionKey("other"), /policy/);
+  assert.throws(() => setEnterpriseSessionKey(null), /policy/);
+  await refreshManagedModelEntries();
+  assert.equal(
+    new Headers(requests[0].init.headers).get("Authorization"),
+    "Bearer " + policy.apiKey,
+  );
 });

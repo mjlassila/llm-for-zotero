@@ -58,13 +58,24 @@ which must enforce model access. This follows the system policy approach in
    `organization` is optional and appears in Settings. For bearer authentication
    the optional `apiKey` field takes the token without the Bearer prefix.
    **Users can read this file.** Prefer a per-device gateway and avoid shared
-   secrets. A missing or empty key sends no Authorization header. Stored
+   secrets. A nonempty policy key takes precedence and disables user entry. Stored
    provider keys and user-supplied headers are ignored.
 
 3. Install the XPI in Zotero, restart Zotero and open **Settings → llm-for-zotero**.
    Verify the organization and endpoint. Select a discovered model in chat or
    enter the exact **Model ID** (for example `org/model:7b`) and click **Use this model**.
    Send a synthetic prompt to verify that the service accepts the ID.
+
+## User API keys
+
+If the policy omits `apiKey` or leaves it empty, users can enter a personal token
+in **Settings → llm-for-zotero → API key**. Check the displayed endpoint,
+paste the token without the Bearer prefix and click **Use key for this session**.
+The field clears immediately. Model discovery retries automatically unless a
+manual model is selected. The plugin uses the token only for the approved
+provider's catalog and chat requests. It keeps the token in memory and never
+writes it to preferences or sync. Click **Clear key** to stop using it or
+restart Zotero. With neither key present, requests omit Authorization.
 
 ## Manual model selection
 
@@ -74,7 +85,7 @@ API base and uses it immediately as the sole model. Later startups skip
 `GET /models`. To change IDs, edit the field and save again. To clear the
 override, click **Use automatic discovery**. This resumes catalog requests.
 The plugin sends the ID as the JSON `model` field. Only the policy controls
-the service URL and credentials.
+the service URL.
 
 ## Development build
 

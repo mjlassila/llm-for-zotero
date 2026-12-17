@@ -109,6 +109,22 @@ let policy: Policy =
 let models: readonly string[] = [];
 let catalogError = false;
 let manualModel = "";
+// Keep user credentials out of preferences, sync, and model metadata.
+let sessionKey = "";
+let credentialGeneration = 0;
+
+export function setEnterpriseSessionKey(value: string | null) {
+  if (policy.kind !== "managed" || policy.provider.apiKey)
+    throw new Error("The API key is controlled by policy.");
+  const key = value?.trim() ?? "";
+  if (value !== null && (!key || /[^!-~]/.test(key)))
+    throw new Error("Enter the API key without the Bearer prefix or spaces.");
+  sessionKey = key;
+  credentialGeneration++;
+  refreshing = undefined;
+  models = [];
+  catalogError = false;
+}
 const manualPref = "enterpriseManualModel";
 
 function validModelId(value: unknown): value is string {
@@ -144,6 +160,9 @@ export function setEnterpriseManualModel(value: string | null) {
 
 export async function initializeEnterprisePolicy() {
   policy = blocked;
+  sessionKey = "";
+  credentialGeneration++;
+  refreshing = undefined;
   models = [];
   catalogError = false;
   manualModel = "";
@@ -179,6 +198,11 @@ export function enterpriseStatus() {
     kind: policy.kind,
     apiBase,
     organization,
+    keySource: policy.provider.apiKey
+      ? "policy"
+      : sessionKey
+        ? "session"
+        : "none",
     manualModel,
     models: [...activeModels()],
     catalogError,
@@ -197,6 +221,8 @@ async function currentProvider(): Promise<Provider> {
     )
       return current.provider;
     policy = blocked;
+    sessionKey = "";
+    credentialGeneration++;
     models = [];
   }
   throw new Error("Enterprise policy unavailable or changed. Restart Zotero.");
@@ -209,7 +235,8 @@ function requestOptions(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  if (provider.apiKey) headers.Authorization = "Bearer " + provider.apiKey;
+  const key = provider.apiKey || sessionKey;
+  if (key) headers.Authorization = "Bearer " + key;
   return {
     headers,
     signal,
@@ -225,18 +252,20 @@ function requestOptions(
 let refreshing: Promise<void> | undefined;
 export function refreshEnterpriseModels(): Promise<void> {
   if (manualModel || policy.kind !== "managed") return Promise.resolve();
-  refreshing ??= loadCatalog().finally(() => {
-    refreshing = undefined;
+  const generation = credentialGeneration;
+  refreshing ??= loadCatalog(generation).finally(() => {
+    if (generation === credentialGeneration) refreshing = undefined;
   });
   return refreshing;
 }
 
-async function loadCatalog(): Promise<void> {
+async function loadCatalog(generation: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const controller = createAbortController();
     timer = setTimeout(() => controller.abort(), 10000);
     const provider = await currentProvider();
+    if (generation !== credentialGeneration) return;
     const fetchFn = ztoolkit.getGlobal("fetch") as typeof fetch;
     const response = await fetchFn(provider.apiBase + "/models", {
       ...requestOptions(provider, controller.signal),
@@ -250,9 +279,11 @@ async function loadCatalog(): Promise<void> {
       if (validModelId(row?.id)) ids.add(row.id);
     }
     if (!ids.size) throw new Error();
+    if (generation !== credentialGeneration) return;
     models = [...ids];
     catalogError = false;
   } catch {
+    if (generation !== credentialGeneration) return;
     models = [];
     catalogError = true;
   } finally {
