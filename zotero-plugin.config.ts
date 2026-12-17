@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
-import { cp, writeFile } from "node:fs/promises";
+import { cp } from "node:fs/promises";
 import { join } from "node:path";
 import { defineConfig } from "zotero-plugin-scaffold";
 import pkg from "./package.json";
 import { writeClaudeBridgeNotices } from "./scripts/claude-bridge-notices.mjs";
 import { findPrefClassificationProblems } from "./scripts/check-pref-classification";
+import { verifyManagedXpi, managedUpdateURL } from "./scripts/managed-xpi.mjs";
 import { writeVendorAssets } from "./scripts/vendor-assets.mjs";
 import { patchGeneratedFileTracker } from "./scripts/workflow-test-file-tracker.mjs";
 import { patchGeneratedWorkflowTestReporter } from "./scripts/workflow-test-reporter.mjs";
@@ -40,9 +41,12 @@ export default defineConfig({
   name: pkg.config.addonName,
   id: pkg.config.addonID,
   namespace: pkg.config.addonRef,
-  updateURL: `https://github.com/{{owner}}/{{repo}}/releases/download/release/${
-    pkg.version.includes("-") ? "update-beta.json" : "update.json"
-  }`,
+  updateURL:
+    requireEnterprisePolicy || process.env.NODE_ENV === "development"
+      ? managedUpdateURL
+      : `https://github.com/{{owner}}/{{repo}}/releases/download/release/${
+          pkg.version.includes("-") ? "update-beta.json" : "update.json"
+        }`,
   xpiDownloadLink:
     "https://github.com/{{owner}}/{{repo}}/releases/download/v{{version}}/{{xpiName}}.xpi",
 
@@ -62,15 +66,13 @@ export default defineConfig({
         await writeVendorAssets(join(ctx.dist, "addon/content/vendor"));
       },
       // Runs before the XPI is packed, so the notices ship inside it.
-      "build:bundle": async (ctx) => {
-        // An upstream update could replace an administrator-required build.
-        if (requireEnterprisePolicy) {
-          const path = join(ctx.dist, "addon/manifest.json");
-          const manifest = JSON.parse(readFileSync(path, "utf8"));
-          delete manifest.applications.zotero.update_url;
-          await writeFile(path, JSON.stringify(manifest, null, 2));
-        }
+      "build:bundle": async () => {
         await writeClaudeBridgeNotices();
+      },
+      "build:pack": (ctx) => {
+        if (requireEnterprisePolicy) {
+          verifyManagedXpi(readFileSync(join(ctx.dist, ctx.xpiName + ".xpi")));
+        }
       },
     },
     assets: ["addon/**/*.*"],

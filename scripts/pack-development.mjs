@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { zipSync } from "fflate";
+import { verifyManagedXpi } from "./managed-xpi.mjs";
 
 const dist = ".scaffold/build";
 const root = join(dist, "addon");
@@ -19,8 +20,9 @@ for (const entry of await readdir(root, {
 }
 const manifest = JSON.parse(files["manifest.json"].toString());
 manifest.name += " (Development)";
-delete manifest.applications.zotero.update_url;
 files["manifest.json"] = Buffer.from(JSON.stringify(manifest, null, 2));
 const output = join(dist, "llm-for-zotero-dev.xpi");
-await writeFile(output, zipSync(files));
+const archive = zipSync(files);
+verifyManagedXpi(archive);
+await writeFile(output, archive);
 console.log("Development XPI written to", output);

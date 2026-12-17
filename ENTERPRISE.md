@@ -19,7 +19,9 @@ its catalog. This follows the system policy approach in
    On PowerShell set `$env:LLM_FOR_ZOTERO_REQUIRE_POLICY = "1"` before
    `npm run build`. The output is `.scaffold/build/llm-for-zotero.xpi`.
    Every build replaces that output. Keep the approved package separately.
-   The required build removes the public update URL from its manifest. Distribute
+   Zotero requires a nonempty update URL. Development and policy-required
+   packages use the reserved host `updates.invalid` instead of a public feed.
+   Automatic update checks may report a connection error. Distribute
    updates through your own software management system. Restrict changes to the
    installed plugin, profile and extension inventory.
 
