@@ -12,6 +12,7 @@ pref("apiBase", "");
 pref("apiKey", "");
 pref("model", "gpt-4o-mini");
 pref("modelProviderGroups", "");
+pref("enterpriseManualModel", "");
 pref("modelProviderGroupsMigrationVersion", 0);
 pref("lastUsedModelEntryId", "");
 pref("readerChoiceAgent", "");

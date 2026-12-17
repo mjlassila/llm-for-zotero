@@ -345,3 +345,96 @@ test("development fails closed if Zotero cannot resolve a home directory", async
   await initializeEnterprisePolicy();
   assert.equal(enterpriseStatus().kind, "blocked");
 });
+
+test("manual model from Settings survives restart and skips discovery without changing the route", async () => {
+  const { registerEnterprisePreferences } =
+    await import("../src/modules/enterprisePreferences");
+  const prefs = new Map<string, string>();
+  Object.assign(globalThis, {
+    Zotero: {
+      Prefs: {
+        get: (name: string) => prefs.get(name),
+        set: (name: string, value: string) => prefs.set(name, value),
+      },
+    },
+  });
+  let unload: () => void = () => {};
+  const elements = Object.fromEntries(
+    ["model", "save", "refresh", "status", "provider"].map((name) => [
+      "llmforzotero-managed-" + name,
+      {},
+    ]),
+  );
+  registerEnterprisePreferences({
+    getElementById: (id: string) => elements[id],
+    defaultView: {
+      addEventListener: (_name: string, handler: () => void) => {
+        unload = handler;
+      },
+    },
+  } as unknown as Document);
+  const input = elements["llmforzotero-managed-model"] as HTMLInputElement;
+  const save = elements["llmforzotero-managed-save"] as HTMLButtonElement;
+  const refresh = elements["llmforzotero-managed-refresh"] as HTMLButtonElement;
+  try {
+    input.value = "  org/my-model:7b  ";
+    save.onclick!({} as MouseEvent);
+    assert.equal(getRuntimeModelEntries()[0].model, "org/my-model:7b");
+    assert.ok(!JSON.stringify([...prefs]).includes(policy.apiKey));
+    await initializeEnterprisePolicy();
+    await refreshManagedModelEntries();
+    assert.equal(requests.length, 0);
+    await callLLM({ prompt: "synthetic" });
+    assert.equal(requests[0].url, apiBase + "/chat/completions");
+    assert.equal(
+      JSON.parse(String(requests[0].init.body)).model,
+      "org/my-model:7b",
+    );
+    await assert.rejects(
+      callLLM({ prompt: "synthetic", model: "one" }),
+      /blocked/,
+    );
+    await assert.rejects(
+      callLLM({ prompt: "synthetic", apiBase: "https://other.example.test" }),
+      /blocked/,
+    );
+    input.value = " ";
+    save.onclick!({} as MouseEvent);
+    assert.equal(getRuntimeModelEntries()[0].model, "org/my-model:7b");
+    await refresh.onclick!({} as MouseEvent);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].url, apiBase + "/models");
+    assert.deepEqual(
+      getRuntimeModelEntries().map((row) => row.model),
+      ["one", "org/two"],
+    );
+  } finally {
+    unload();
+  }
+});
+
+test("a manual model cannot carry over to another approved endpoint", async () => {
+  const { setEnterpriseManualModel } =
+    await import("../src/utils/enterprisePolicy");
+  let saved = "";
+  Object.assign(globalThis, {
+    Zotero: {
+      Prefs: {
+        get: () => saved,
+        set: (_name: string, value: string) => {
+          saved = value;
+        },
+      },
+    },
+  });
+  assert.throws(() => setEnterpriseManualModel("bad\nmodel"));
+  setEnterpriseManualModel("manual");
+  source = JSON.stringify({
+    ...policy,
+    apiBase: "https://other.example.test/v1",
+  });
+  await initializeEnterprisePolicy();
+  assert.deepEqual(getRuntimeModelEntries(), []);
+  await refreshManagedModelEntries();
+  assert.equal(requests[0].url, "https://other.example.test/v1/models");
+});

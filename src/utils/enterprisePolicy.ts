@@ -2,6 +2,7 @@
  * Machine policy, never a Zotero preference. The policy owns the route and
  * credentials. The model picker only sees a snapshot of public catalog data.
  */
+import { readStringPref, writePref } from "./pluginPrefs";
 import { createAbortController } from "./apiHelpers";
 import {
   isAbsoluteLocalPath,
@@ -107,12 +108,60 @@ let policy: Policy =
     : { kind: "unmanaged" };
 let models: readonly string[] = [];
 let catalogError = false;
+let manualModel = "";
+const manualPref = "enterpriseManualModel";
+
+function validModelId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.trim() === value &&
+    !/[\x00-\x1f\x7f]/.test(value) &&
+    !/[\ud800-\udfff]/u.test(value)
+  );
+}
+
+function activeModels(): readonly string[] {
+  return manualModel ? [manualModel] : models;
+}
+
+// Store only the ID and the scope it belongs to. Routing and authentication
+// always come from the verified policy.
+export function setEnterpriseManualModel(value: string | null) {
+  if (policy.kind !== "managed")
+    throw new Error("Enterprise policy unavailable.");
+  const model = value?.trim() ?? "";
+  if (value !== null && !validModelId(model))
+    throw new Error("Enter a nonempty model ID without control characters.");
+  writePref(
+    manualPref,
+    model ? JSON.stringify({ apiBase: policy.provider.apiBase, model }) : "",
+  );
+  manualModel = model;
+  models = [];
+  catalogError = false;
+}
 
 export async function initializeEnterprisePolicy() {
   policy = blocked;
   models = [];
   catalogError = false;
+  manualModel = "";
   policy = await readPolicy();
+  if (policy.kind === "managed") {
+    const raw = readStringPref(manualPref);
+    if (!raw) return;
+    try {
+      const saved = JSON.parse(raw);
+      if (
+        saved?.apiBase === policy.provider.apiBase &&
+        validModelId(saved.model)
+      )
+        manualModel = saved.model;
+    } catch {
+      // Ignore damaged local preferences and use normal discovery.
+    }
+  }
 }
 
 export function isEnterpriseMode(): boolean {
@@ -130,7 +179,8 @@ export function enterpriseStatus() {
     kind: policy.kind,
     apiBase,
     organization,
-    models: [...models],
+    manualModel,
+    models: [...activeModels()],
     catalogError,
   } as const;
 }
@@ -174,6 +224,7 @@ function requestOptions(
 // restore an older catalog after a failed refresh.
 let refreshing: Promise<void> | undefined;
 export function refreshEnterpriseModels(): Promise<void> {
+  if (manualModel || policy.kind !== "managed") return Promise.resolve();
   refreshing ??= loadCatalog().finally(() => {
     refreshing = undefined;
   });
@@ -196,13 +247,7 @@ async function loadCatalog(): Promise<void> {
     if (!Array.isArray(data)) throw new Error();
     const ids = new Set<string>();
     for (const row of data) {
-      if (
-        typeof row?.id === "string" &&
-        row.id &&
-        row.id.trim() === row.id &&
-        !/[\x00-\x1f\x7f]/.test(row.id)
-      )
-        ids.add(row.id);
+      if (validModelId(row?.id)) ids.add(row.id);
     }
     if (!ids.size) throw new Error();
     models = [...ids];
@@ -232,7 +277,10 @@ export async function sendEnterpriseChat(
     throw new Error("Request blocked by enterprise policy.");
   }
   const payload = JSON.parse(init.body);
-  if (!models.includes(payload?.model) || !Array.isArray(payload.messages)) {
+  if (
+    !activeModels().includes(payload?.model) ||
+    !Array.isArray(payload.messages)
+  ) {
     throw new Error("Select an available model from the managed provider.");
   }
   return fetchFn(endpoint, {

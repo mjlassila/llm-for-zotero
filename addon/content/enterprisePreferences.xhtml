@@ -8,9 +8,15 @@
   <html:p id="__addonRef__-managed-provider"></html:p>
   <html:p id="__addonRef__-managed-status" role="status"></html:p>
   <html:div>
+    <html:label for="__addonRef__-managed-model">Model ID</html:label>
+    <html:input type="text" id="__addonRef__-managed-model" placeholder="e.g. org/model:latest" disabled="disabled" />
+    <html:button type="button" id="__addonRef__-managed-save" disabled="disabled">Use this model</html:button>
+  </html:div>
+  <html:p>Enter the exact ID supported by your provider to skip automatic discovery. You can switch back to discovery at any time.</html:p>
+  <html:div>
     <html:button id="__addonRef__-managed-refresh" disabled="disabled">
       Refresh models
     </html:button>
   </html:div>
-  <html:p>Choose a model in the chat model menu. Only the managed provider is available. External assistants, agent tools, web search, MinerU and plugin sync are disabled.</html:p>
+  <html:p>Only the managed provider is available. External assistants, agent tools, web search, MinerU and plugin sync are disabled.</html:p>
 </vbox>

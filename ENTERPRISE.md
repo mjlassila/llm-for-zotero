@@ -1,8 +1,8 @@
 # Lock LLM for Zotero to one OpenAI-compatible provider
 
 Use the policy-required build on managed machines. Users keep the chat model
-picker. An administrator chooses the service and controls the models exposed by
-its catalog. This follows the system policy approach in
+picker or enter a model ID manually. An administrator chooses the service,
+which must enforce model access. This follows the system policy approach in
 [OpenChamber Enterprise mode](https://github.com/openchamber/openchamber/blob/main/packages/docs/content/docs/security.mdx#enterprise-mode).
 
 ## Install
@@ -62,8 +62,19 @@ its catalog. This follows the system policy approach in
    provider keys and user-supplied headers are ignored.
 
 3. Install the XPI in Zotero, restart Zotero and open **Settings → llm-for-zotero**.
-   Verify the organization, endpoint and model count. Use **Refresh models** after
-   changing the catalog. In chat select a listed model and send a synthetic prompt.
+   Verify the organization and endpoint. Select a discovered model in chat or
+   enter the exact **Model ID** (for example `org/model:7b`) and click **Use this model**.
+   Send a synthetic prompt to verify that the service accepts the ID.
+
+## Manual model selection
+
+Automatic discovery runs by default. You can enter a model ID even if the
+first discovery request fails. The plugin saves the ID locally for the approved
+API base and uses it immediately as the sole model. Later startups skip
+`GET /models`. To change IDs, edit the field and save again. To clear the
+override, click **Use automatic discovery**. This resumes catalog requests.
+The plugin sends the ID as the JSON `model` field. Only the policy controls
+the service URL and credentials.
 
 ## Development build
 
@@ -99,12 +110,11 @@ home-directory policy and use the machine paths above.
 - Restart Zotero after installing or changing policy. Managed requests reread
   the policy before dispatch. A changed endpoint or key, deletion or a read
   failure blocks new requests until restart. This does not recall in-flight data.
-- The approved server must implement `GET /models` returning
-  `{"data":[{"id":"model-a"},{"id":"model-b"}]}` and
-  `POST /chat/completions` including OpenAI-compatible streaming. Only IDs
-  from the latest successful startup or manual discovery are selectable.
-  A failed or empty refresh clears the selection list. Enforce revocation
-  immediately on the server as well. A client catalog is a snapshot.
+- The server must support `POST /chat/completions` including streaming.
+  Automatic discovery also needs `GET /models` returning
+  `{"data":[{"id":"model-a"},{"id":"model-b"}]}`. A failed or empty refresh
+  clears the discovered list. Manual IDs need no catalog entry. Enforce model
+  permissions at the service, including for IDs omitted from the catalog.
 - Both chat modes use the exact approved endpoint. Redirects, alternate routes,
   independent diagnostic probes and fallback providers are blocked. Existing
   same-provider payload retries may still occur. Settings cannot add or edit

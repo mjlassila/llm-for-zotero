@@ -443,7 +443,7 @@ function getApiConfig(overrides?: {
   if (managed.kind === "managed") {
     if (!managed.models.length)
       throw new Error(
-        "No managed models available. Refresh models in Settings.",
+        "No managed models available. Enter a model ID or refresh models in Settings.",
       );
     if (
       (overrides?.apiBase && overrides.apiBase !== managed.apiBase) ||
