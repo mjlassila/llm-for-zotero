@@ -296,3 +296,23 @@ export function toFileUrl(path: string | undefined): string | undefined {
 }
 
 export const pathToFileUrl = toFileUrl;
+
+/** Home of the current Zotero user, or an empty string when unavailable. */
+export function resolveHomeDir(): string {
+  const scope = globalThis as {
+    PathUtils?: { homeDir?: string };
+    Services?: {
+      dirsvc?: { get?: (key: string, iface: unknown) => { path?: string } };
+    };
+    Ci?: { nsIFile?: unknown };
+  };
+  try {
+    return (
+      scope.PathUtils?.homeDir ||
+      scope.Services?.dirsvc?.get?.("Home", scope.Ci?.nsIFile)?.path ||
+      ""
+    );
+  } catch {
+    return "";
+  }
+}

@@ -1,3 +1,7 @@
+import {
+  initializeEnterprisePolicy,
+  isEnterpriseMode,
+} from "./utils/enterprisePolicy";
 import { appLogger } from "./core/logging";
 import {
   createStartupLifecycle,
@@ -547,6 +551,11 @@ function scheduleDeferredStartupWork(
   });
   scheduleConversationMaintenance(readiness);
   scheduleConversationIntegrityAudit();
+  if (isEnterpriseMode()) {
+    scheduleAttachmentMaintenance();
+    scheduleLibraryTextIndexStartup();
+    return;
+  }
   scheduleClaudeProjectBootstrapIfEnabled();
   scheduleClaudeBridgeLifecycle();
   scheduleAgentSubsystemStartup();
@@ -664,9 +673,12 @@ async function runStartupSequence(): Promise<void> {
   );
   if (startupLifecycle.isStopped()) return;
 
+  await initializeEnterprisePolicy();
+  if (startupLifecycle.isStopped()) return;
   zoteroChangeDispatcher.registerNativeObserver();
   stopLibraryBriefingWatcher = startLibraryBriefingWatcher();
-  stopConversationAutoTitle = startConversationAutoTitle();
+  if (!isEnterpriseMode())
+    stopConversationAutoTitle = startConversationAutoTitle();
 
   try {
     await measureStartupPhase("startup preference migrations", () => {
@@ -717,6 +729,13 @@ async function runStartupSequence(): Promise<void> {
   }
 
   registerPrefsPane();
+  if (isEnterpriseMode()) {
+    runDeferredStartupTask("managed provider models", async () => {
+      const { refreshManagedModelEntries } =
+        await import("./utils/modelProviders");
+      await refreshManagedModelEntries();
+    });
+  }
 
   // Zotero may already call onMainWindowLoad while this sequence runs. The
   // hook registers nothing until this snapshot; the snapshot covers every
@@ -849,7 +868,7 @@ function registerPrefsPane() {
   Zotero.PreferencePanes.register({
     pluginID: addon.data.config.addonID,
     id: PREFERENCES_PANE_ID,
-    src: `chrome://${addon.data.config.addonRef}/content/preferences.xhtml`,
+    src: `chrome://${addon.data.config.addonRef}/content/${isEnterpriseMode() ? "enterprisePreferences" : "preferences"}.xhtml`,
     label: "llm-for-zotero",
     image: `chrome://${addon.data.config.addonRef}/content/icons/icon.svg`,
   });
@@ -1087,7 +1106,13 @@ async function onNotify(
 async function onPrefsEvent(type: string, data: { [key: string]: any }) {
   switch (type) {
     case "load":
-      registerPrefsScripts(data.window);
+      if (isEnterpriseMode()) {
+        const { registerEnterprisePreferences } =
+          await import("./modules/enterprisePreferences");
+        registerEnterprisePreferences(data.window.document);
+      } else {
+        registerPrefsScripts(data.window);
+      }
       break;
     default:
       return;

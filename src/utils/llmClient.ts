@@ -1,3 +1,8 @@
+import {
+  enterpriseStatus,
+  isEnterpriseMode,
+  requireUnmanagedMode,
+} from "./enterprisePolicy";
 /**
  * LLM API Client
  *
@@ -432,6 +437,30 @@ function getApiConfig(overrides?: {
   providerProtocol?: ProviderProtocol;
   memory?: MemoryPromptText;
 }) {
+  const managed = enterpriseStatus();
+  if (managed.kind === "blocked")
+    throw new Error("Enterprise policy unavailable.");
+  if (managed.kind === "managed") {
+    if (!managed.models.length)
+      throw new Error(
+        "No managed models available. Refresh models in Settings.",
+      );
+    if (
+      (overrides?.apiBase && overrides.apiBase !== managed.apiBase) ||
+      (overrides?.authMode && overrides.authMode !== "api_key") ||
+      (overrides?.providerProtocol &&
+        overrides.providerProtocol !== "openai_chat_compat") ||
+      (overrides?.model && !managed.models.includes(overrides.model))
+    ) {
+      throw new Error("Provider or model blocked by enterprise policy.");
+    }
+    overrides = {
+      ...overrides,
+      apiBase: managed.apiBase,
+      authMode: "api_key",
+      providerProtocol: "openai_chat_compat",
+    };
+  }
   const defaultEntry = getDefaultModelEntry();
   const defaultProviderGroup = getDefaultProviderGroup();
   const authMode = (overrides?.authMode ||
@@ -455,14 +484,16 @@ function getApiConfig(overrides?: {
             ? DEFAULT_COPILOT_API_BASE
             : "");
   const apiBase = resolvedApiBase.trim().replace(/\/$/, "");
-  const apiKey = (
-    overrides?.apiKey ||
-    defaultEntry?.apiKey ||
-    defaultProviderGroup?.apiKey ||
-    getPref("apiKeyPrimary") ||
-    getPref("apiKey") ||
-    ""
-  ).trim();
+  const apiKey = isEnterpriseMode()
+    ? ""
+    : (
+        overrides?.apiKey ||
+        defaultEntry?.apiKey ||
+        defaultProviderGroup?.apiKey ||
+        getPref("apiKeyPrimary") ||
+        getPref("apiKey") ||
+        ""
+      ).trim();
   const modelPrimary =
     defaultEntry?.model ||
     getPref("modelPrimary") ||
@@ -1433,6 +1464,7 @@ export function estimateAvailableContextBudget(params: {
 
 /** Get fetch function from Zotero global */
 function getFetch(): typeof fetch {
+  requireUnmanagedMode();
   return ztoolkit.getGlobal("fetch") as typeof fetch;
 }
 
@@ -3671,7 +3703,7 @@ async function postWithTemperatureFallback(params: {
     sendProviderRequest({
       url: params.url,
       scope: params.scope,
-      fetchFn: getFetch(),
+      fetchFn: ztoolkit.getGlobal("fetch") as typeof fetch,
       init: {
         method: "POST",
         headers:
@@ -3980,6 +4012,7 @@ export async function resolveRequestAuthState(params: {
   apiKey: string;
   signal?: AbortSignal;
 }): Promise<RequestAuthState> {
+  if (params.authMode !== "api_key") requireUnmanagedMode();
   if (params.authMode === "codex_auth") {
     const resolved = await resolveCodexAuthSession({
       signal: params.signal,

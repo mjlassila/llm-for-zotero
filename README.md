@@ -24,6 +24,7 @@ website:
 
 Documentation:
 
+- [Enterprise deployment and provider lock](./ENTERPRISE.md)
 - [English](https://yilewang.github.io/llm-for-zotero/manual/)
 - [Chinese](https://yilewang.github.io/llm-for-zotero/manual/zh/)
 

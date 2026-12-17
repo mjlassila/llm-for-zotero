@@ -1,3 +1,4 @@
+import { isEnterpriseMode, sendEnterpriseChat } from "./enterprisePolicy";
 import {
   API_ENDPOINT,
   RESPONSES_ENDPOINT,
@@ -245,6 +246,14 @@ export function resolveProviderTransportEndpoint(params: {
   stream?: boolean;
   authMode?: ModelProviderAuthMode;
 }): string {
+  if (isEnterpriseMode()) {
+    if (
+      params.protocol !== "openai_chat_compat" ||
+      (params.authMode && params.authMode !== "api_key")
+    )
+      throw new Error("Protocol blocked by enterprise policy.");
+    return params.apiBase + "/chat/completions";
+  }
   if (
     params.protocol === "codex_responses" ||
     params.protocol === "responses_api"
@@ -316,6 +325,9 @@ export async function sendProviderRequest(params: {
   fetchFn: typeof fetch;
   init: RequestInit;
 }): Promise<Response> {
+  // Do not run even the secondary connection probe on managed failures.
+  if (isEnterpriseMode())
+    return sendEnterpriseChat(params.url, params.init, params.fetchFn);
   try {
     return await sendProviderRequestOnce(params);
   } catch (error) {

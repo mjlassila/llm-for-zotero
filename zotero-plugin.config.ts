@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { cp } from "node:fs/promises";
+import { cp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { defineConfig } from "zotero-plugin-scaffold";
 import pkg from "./package.json";
@@ -9,6 +9,9 @@ import { writeVendorAssets } from "./scripts/vendor-assets.mjs";
 import { patchGeneratedFileTracker } from "./scripts/workflow-test-file-tracker.mjs";
 import { patchGeneratedWorkflowTestReporter } from "./scripts/workflow-test-reporter.mjs";
 import { applyWorkflowTestSelection } from "./scripts/workflow-test-selection.mjs";
+
+const requireEnterprisePolicy =
+  process.env.LLM_FOR_ZOTERO_REQUIRE_POLICY === "1";
 
 const webChatLiveTestsEnabled = process.env.LLM_FOR_ZOTERO_WEBCHAT_LIVE === "1";
 // Live agent tests call a real model with the user's own credentials, so they
@@ -59,7 +62,14 @@ export default defineConfig({
         await writeVendorAssets(join(ctx.dist, "addon/content/vendor"));
       },
       // Runs before the XPI is packed, so the notices ship inside it.
-      "build:bundle": async () => {
+      "build:bundle": async (ctx) => {
+        // An upstream update could replace an administrator-required build.
+        if (requireEnterprisePolicy) {
+          const path = join(ctx.dist, "addon/manifest.json");
+          const manifest = JSON.parse(readFileSync(path, "utf8"));
+          delete manifest.applications.zotero.update_url;
+          await writeFile(path, JSON.stringify(manifest, null, 2));
+        }
         await writeClaudeBridgeNotices();
       },
     },
@@ -88,6 +98,7 @@ export default defineConfig({
           : {}),
         define: {
           __env__: `"${process.env.NODE_ENV}"`,
+          __requireEnterprisePolicy__: JSON.stringify(requireEnterprisePolicy),
           __behaviorSuiteRequest__: JSON.stringify(
             process.env.LLM_FOR_ZOTERO_BEHAVIOR_REQUEST || "",
           ),

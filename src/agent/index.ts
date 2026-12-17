@@ -1,3 +1,4 @@
+import { isEnterpriseMode } from "../utils/enterprisePolicy";
 import { getClaudeCommandCatalog } from "../claudeCode/commandCatalog";
 import type { ClaudeBridgeGateOptions } from "./externalBackendBridge";
 import { getConversationSystemPref } from "../shared/conversationSystemPrefs";
@@ -158,10 +159,11 @@ async function createAgentSubsystemRuntime(
   await initAgentChangeJournal();
 
   assertAgentInitCurrent(generation);
-  registerMcpServer({
-    toolRegistry,
-    zoteroGateway,
-  });
+  if (!isEnterpriseMode())
+    registerMcpServer({
+      toolRegistry,
+      zoteroGateway,
+    });
 
   assertAgentInitCurrent(generation);
   _zoteroGateway = zoteroGateway;
@@ -172,9 +174,10 @@ async function createAgentSubsystemRuntime(
   // cycle, so the lookup it starts in the background is installed here: the
   // Crossref citation lookup submit_document uses by default.
   const citationLookup = new LiteratureSearchService(zoteroGateway);
-  setOutsidePaperPrefetchLookup((doi) =>
-    citationLookup.lookupCitationMetadataByDoi(doi),
-  );
+  if (!isEnterpriseMode())
+    setOutsidePaperPrefetchLookup((doi) =>
+      citationLookup.lookupCitationMetadataByDoi(doi),
+    );
   _toolRegistry = toolRegistry;
   runtime = nextRuntime;
   _actionRegistry = actionRegistry;

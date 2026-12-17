@@ -1,3 +1,4 @@
+import { isEnterpriseMode } from "../utils/enterprisePolicy";
 import { createAbortController } from "../utils/apiHelpers";
 import { detectProviderPreset } from "../utils/providerPresets";
 import { parseMiniMaxQuota } from "./minimaxQuota";
@@ -291,6 +292,7 @@ export function parseCodexQuota(value: unknown): ProviderQuota | null {
 export async function readApiQuota(
   target: ApiQuotaTarget,
 ): Promise<ProviderQuota | null> {
+  if (isEnterpriseMode()) return null;
   const controller = createAbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {

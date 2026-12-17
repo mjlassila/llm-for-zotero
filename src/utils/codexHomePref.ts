@@ -1,5 +1,9 @@
 import { config } from "../../package.json";
-import { isWindowsDriveAbsolutePath, joinLocalPath } from "./localPath";
+import {
+  isWindowsDriveAbsolutePath,
+  joinLocalPath,
+  resolveHomeDir,
+} from "./localPath";
 
 const CODEX_HOME_PREF_KEY = `${config.prefsPrefix}.codexHome`;
 
@@ -22,25 +26,6 @@ export function normalizeCodexHomePath(
   }
   if (isWindowsDriveAbsolutePath(path)) path = joinLocalPath(path);
   return path;
-}
-
-function resolveHomeDir(): string {
-  const scope = globalThis as {
-    PathUtils?: { homeDir?: string };
-    Services?: {
-      dirsvc?: { get?: (key: string, iface: unknown) => { path?: string } };
-    };
-    Ci?: { nsIFile?: unknown };
-  };
-  try {
-    return (
-      scope.PathUtils?.homeDir ||
-      scope.Services?.dirsvc?.get?.("Home", scope.Ci?.nsIFile)?.path ||
-      ""
-    );
-  } catch {
-    return "";
-  }
 }
 
 /**

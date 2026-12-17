@@ -1,0 +1,347 @@
+import assert from "node:assert/strict";
+import { test, beforeEach } from "node:test";
+import {
+  enterpriseStatus,
+  initializeEnterprisePolicy,
+  isEnterpriseMode,
+  parseEnterprisePolicy,
+} from "../src/utils/enterprisePolicy";
+import {
+  getModelProviderGroups,
+  getRuntimeModelEntries,
+  setModelProviderGroups,
+  refreshManagedModelEntries,
+} from "../src/utils/modelProviders";
+import { callLLM, callLLMStream } from "../src/utils/llmClient";
+import { sendProviderRequest } from "../src/utils/providerTransport";
+import {
+  getConversationSystemPref,
+  isRuntimeConversationSystemEnabled,
+} from "../src/shared/conversationSystemPrefs";
+import { claudeBridgeFetch } from "../src/claudeCode/bridgeProcess";
+import { CodexAppServerProcess } from "../src/utils/codexAppServerProcess";
+
+const apiBase = "https://llm.example.test:8443/team/v1";
+const policy = {
+  enterpriseMode: true,
+  organization: "Research",
+  apiBase,
+  apiKey: "test-managed",
+};
+let source: string | Error;
+let catalog: unknown;
+let requests: { url: string; init: RequestInit }[];
+const mockFetch = async (url: string, init: RequestInit) => {
+  requests.push({ url, init });
+  if (url.endsWith("/models")) return Response.json(catalog);
+  if (JSON.parse(String(init.body)).stream) {
+    return new Response(
+      'data: {"choices":[{"delta":{"content":"streamed"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  }
+  return Response.json({
+    choices: [{ message: { content: "answer" }, finish_reason: "stop" }],
+  });
+};
+
+beforeEach(async () => {
+  requests = [];
+  source = JSON.stringify(policy);
+  catalog = {
+    data: [{ id: "one" }, { id: "org/two" }, { id: "one" }, { id: "" }],
+  };
+  Object.assign(globalThis, {
+    IOUtils: {
+      readUTF8: async () => {
+        if (source instanceof Error) throw source;
+        return source;
+      },
+    },
+    Zotero: {
+      Prefs: {
+        get: (name: string) =>
+          name.endsWith(".conversationSystem")
+            ? "codex"
+            : name.endsWith(".apiKey")
+              ? "test-user"
+              : name.includes(".enable")
+                ? true
+                : undefined,
+        set: () => assert.fail("unexpected preference write"),
+      },
+    },
+    ztoolkit: {
+      getGlobal: (key: string) => (key === "fetch" ? mockFetch : undefined),
+    },
+  });
+  await initializeEnterprisePolicy();
+});
+
+test("only file absence permits the standard installation to use preferences", async () => {
+  source = new DOMException("missing", "NotFoundError");
+  await initializeEnterprisePolicy();
+  assert.equal(isEnterpriseMode(), false);
+  assert.equal(getConversationSystemPref(), "codex");
+  for (source of [
+    new Error("access denied"),
+    "{",
+    "{}",
+    '{"enterpriseMode":false}',
+    "null",
+  ]) {
+    await initializeEnterprisePolicy();
+    assert.equal(enterpriseStatus().kind, "blocked");
+    assert.deepEqual(getRuntimeModelEntries(), []);
+    await assert.rejects(callLLM({ prompt: "synthetic" }), /policy/);
+  }
+  assert.equal(requests.length, 0);
+});
+
+test("policy accepts explicit HTTPS and loopback bases and rejects ambiguous routes", () => {
+  const parse = (apiBase: string) =>
+    parseEnterprisePolicy(JSON.stringify({ ...policy, apiBase })).kind;
+  for (const url of [
+    apiBase,
+    "http://127.0.0.1:8000/v1/",
+    "http://[::1]:8000/v1",
+    "http://localhost:11434/v1",
+  ])
+    assert.equal(parse(url), "managed");
+  for (const url of [
+    "http://10.0.0.1/v1",
+    "http://localhost.example/v1",
+    "file:///tmp",
+    apiBase + "?key=x",
+    apiBase + "#x",
+    apiBase + "/../x",
+    apiBase + "/%2e",
+    "https://user:pass@llm.test/v1",
+  ])
+    assert.equal(parse(url), "blocked");
+});
+
+test("managed discovery overrides preferences, leaves keys private and supports both chat modes", async () => {
+  await refreshManagedModelEntries();
+  const entries = getRuntimeModelEntries();
+  assert.deepEqual(
+    entries.map((row) => row.model),
+    ["one", "org/two"],
+  );
+  setModelProviderGroups([]);
+  assert.deepEqual(getRuntimeModelEntries(), entries);
+  assert.equal(getModelProviderGroups()[0].apiKey, "");
+  assert.equal(getConversationSystemPref(), "upstream");
+  assert.equal(isRuntimeConversationSystemEnabled("codex"), false);
+  const answer = await callLLM({
+    prompt: "synthetic",
+    model: "org/two",
+    apiKey: "test-user",
+  });
+  assert.equal(answer.text, "answer");
+  let streamed = "";
+  await callLLMStream({ prompt: "synthetic", model: "one" }, (delta) => {
+    streamed += delta;
+  });
+  assert.equal(streamed, "streamed");
+  assert.deepEqual(
+    requests.map((r) => r.url),
+    [
+      apiBase + "/models",
+      apiBase + "/chat/completions",
+      apiBase + "/chat/completions",
+    ],
+  );
+  assert.deepEqual(
+    requests.slice(1).map((r) => JSON.parse(String(r.init.body)).model),
+    ["org/two", "one"],
+  );
+  for (const { init } of requests) {
+    assert.equal(init.redirect, "error");
+    assert.equal(init.credentials, "omit");
+    assert.equal(
+      new Headers(init.headers).get("authorization"),
+      "Bearer test-managed",
+    );
+  }
+});
+
+test("no managed key means no bearer, even with a legacy user key", async () => {
+  source = JSON.stringify({ ...policy, apiKey: undefined });
+  await initializeEnterprisePolicy();
+  await refreshManagedModelEntries();
+  await callLLM({ prompt: "synthetic" });
+  assert.equal(requests.length, 2);
+  for (const { init } of requests)
+    assert.equal(new Headers(init.headers).has("authorization"), false);
+});
+
+test("direct dispatch rejects stale models, alternative routes, methods and policy changes", async () => {
+  await refreshManagedModelEntries();
+  const endpoint = apiBase + "/chat/completions";
+  const send = (url: string, model = "one", method = "POST") =>
+    sendProviderRequest({
+      url,
+      init: { method, body: JSON.stringify({ model, messages: [] }) },
+      fetchFn: mockFetch as typeof fetch,
+      scope: { operationId: "test" },
+    });
+  for (const url of [
+    endpoint + "?next=x",
+    apiBase + "/files",
+    apiBase + "/responses",
+    endpoint.replace(":8443", ""),
+    endpoint.replace("llm.", "other."),
+  ])
+    await assert.rejects(send(url));
+  await assert.rejects(send(endpoint, "stale"));
+  await assert.rejects(send(endpoint, "one", "PUT"));
+  await assert.rejects(
+    callLLM({ prompt: "synthetic", apiBase: "https://other.example/v1" }),
+  );
+  await assert.rejects(
+    callLLM({ prompt: "synthetic", authMode: "copilot_auth" }),
+  );
+  source = new DOMException("removed", "NotFoundError");
+  await assert.rejects(send(endpoint));
+  assert.equal(enterpriseStatus().kind, "blocked");
+  assert.equal(requests.length, 1);
+});
+
+test("failed refresh drops prior models and cannot fall back to another assistant", async () => {
+  await refreshManagedModelEntries();
+  catalog = {};
+  await refreshManagedModelEntries();
+  assert.deepEqual(getRuntimeModelEntries(), []);
+  await assert.rejects(callLLM({ prompt: "synthetic" }));
+  await assert.rejects(
+    claudeBridgeFetch("http://localhost:9999"),
+    /enterprise/,
+  );
+  await assert.rejects(CodexAppServerProcess.spawn(), /enterprise/);
+  const { relaySubmitQuery } = await import("../src/webchat/relayServer");
+  assert.throws(() => relaySubmitQuery({ prompt: "synthetic" }), /enterprise/);
+  assert.equal(requests.length, 2);
+});
+
+test("real HTTP redirects and service failures produce no follow-up traffic", async (t) => {
+  const { createServer } = await import("node:http");
+  const paths: string[] = [];
+  let responseStatus = 200;
+  const server = createServer((request, response) => {
+    paths.push(request.url || "");
+    request.resume();
+    response.writeHead(responseStatus, { Location: "/unapproved" });
+    response.end(JSON.stringify(catalog));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const base = "http://127.0.0.1:" + addr.port + "/v1";
+  source = JSON.stringify({ enterpriseMode: true, apiBase: base });
+  Object.assign(globalThis, { ztoolkit: { getGlobal: () => fetch } });
+  await initializeEnterprisePolicy();
+  await refreshManagedModelEntries();
+  assert.equal(getRuntimeModelEntries().length, 2);
+  for (responseStatus of [307, 503]) {
+    await assert.rejects(
+      sendProviderRequest({
+        url: base + "/chat/completions",
+        scope: { operationId: "test" },
+        fetchFn: fetch,
+        init: {
+          method: "POST",
+          body: JSON.stringify({ model: "one", messages: [] }),
+        },
+      }).then((response) => {
+        if (!response.ok) throw new Error("unavailable");
+      }),
+    );
+  }
+  responseStatus = 302;
+  await refreshManagedModelEntries();
+  assert.deepEqual(getRuntimeModelEntries(), []);
+  assert.deepEqual(paths, [
+    "/v1/models",
+    "/v1/chat/completions",
+    "/v1/chat/completions",
+    "/v1/models",
+  ]);
+});
+
+test("a policy-required package stays locked even if no policy exists", async (t) => {
+  Object.assign(globalThis, { __requireEnterprisePolicy__: true });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "__requireEnterprisePolicy__");
+  });
+  source = new DOMException("missing", "NotFoundError");
+  await initializeEnterprisePolicy();
+  assert.equal(enterpriseStatus().kind, "blocked");
+  assert.deepEqual(getModelProviderGroups(), []);
+  await assert.rejects(callLLM({ prompt: "synthetic" }), /policy/);
+  assert.equal(requests.length, 0);
+});
+
+test("model refresh removes retired IDs and a changed policy requires restart", async () => {
+  await refreshManagedModelEntries();
+  const originalID = getRuntimeModelEntries()[1].entryId;
+  catalog = { data: [{ id: "org/two" }] };
+  await refreshManagedModelEntries();
+  assert.equal(getRuntimeModelEntries()[0].entryId, originalID);
+  await assert.rejects(
+    callLLM({ model: "one", prompt: "synthetic" }),
+    /blocked/,
+  );
+  source = JSON.stringify({
+    ...policy,
+    apiBase: "https://replacement.example.test/v1",
+  });
+  await assert.rejects(
+    callLLM({ model: "org/two", prompt: "synthetic" }),
+    /policy/,
+  );
+  assert.equal(requests.length, 2);
+});
+
+test("development reads the user policy for startup, catalog and chat, production only reads the machine policy", async (t) => {
+  const paths: string[] = [];
+  const home = "/Users/Test User";
+  Object.assign(globalThis, {
+    __env__: "development",
+    PathUtils: { homeDir: home },
+    Zotero: { isMac: true },
+    IOUtils: {
+      readUTF8: async (path: string) => {
+        paths.push(path);
+        return JSON.stringify(policy);
+      },
+    },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "__env__");
+    Reflect.deleteProperty(globalThis, "PathUtils");
+  });
+  await initializeEnterprisePolicy();
+  await refreshManagedModelEntries();
+  await callLLM({ prompt: "synthetic" });
+  assert.deepEqual(
+    paths,
+    Array(3).fill(home + "/Library/LLMForZotero/policy.json"),
+  );
+  paths.length = 0;
+  Object.assign(globalThis, { __env__: "production" });
+  await initializeEnterprisePolicy();
+  assert.deepEqual(paths, [
+    "/Library/Application Support/LLMForZotero/policy.json",
+  ]);
+});
+
+test("development fails closed if Zotero cannot resolve a home directory", async (t) => {
+  Object.assign(globalThis, { __env__: "development" });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "__env__");
+  });
+  await initializeEnterprisePolicy();
+  assert.equal(enterpriseStatus().kind, "blocked");
+});

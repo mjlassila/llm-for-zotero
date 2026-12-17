@@ -67,6 +67,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Test enterprise policy
+        run: npm run test:enterprise
       - name: Build plugin
         run: npm run build
       - name: Upload build result

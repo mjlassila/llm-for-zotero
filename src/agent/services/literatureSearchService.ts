@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "../../utils/enterprisePolicy";
 import type { PaperContextRef } from "../../shared/types";
 import type { AgentToolContext } from "../types";
 import type { EditableArticleMetadataPatch } from "./zoteroGateway";
@@ -175,6 +176,7 @@ async function fetchJson(
   url: string,
   headers?: Record<string, string>,
 ): Promise<unknown> {
+  requireUnmanagedMode();
   const response = await (
     globalThis as typeof globalThis & { fetch?: FetchLike }
   ).fetch!(url, {
@@ -207,6 +209,7 @@ async function fetchJson(
  * do not send Access-Control-Allow-Origin headers.
  */
 async function zoteroFetchText(url: string): Promise<string> {
+  requireUnmanagedMode();
   appLogger.debug(`[llm-for-zotero] zoteroFetchText: ${url.slice(0, 120)}...`);
   try {
     const xhr = await Zotero.HTTP.request("GET", url, {

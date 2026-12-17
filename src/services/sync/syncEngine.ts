@@ -1,3 +1,4 @@
+import { isEnterpriseMode } from "../../utils/enterprisePolicy";
 /**
  * Multi-device sync: one cycle reads the other computers' files, merges them
  * into this computer's data, and writes this computer's own file.
@@ -205,6 +206,7 @@ function readJsonPref<T>(key: string): T | null {
 }
 
 export function isSyncEnabled(): boolean {
+  if (isEnterpriseMode()) return false;
   return getZoteroPrefs()?.get?.(prefKey("syncEnabled"), true) === true;
 }
 

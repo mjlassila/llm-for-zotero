@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "./enterprisePolicy";
 import { appLogger } from "../core/logging";
 import { version as addonVersion } from "../../package.json";
 import {
@@ -2061,6 +2062,7 @@ export async function parsePdfWithMineruCloud(
   signal?: AbortSignal,
   forceOcr = DEFAULT_MINERU_FORCE_OCR,
 ): Promise<MinerUResult> {
+  requireUnmanagedMode();
   const report = (stage: string) => {
     appLogger.debug(`MinerU: ${stage}`);
     onProgress?.(stage);
@@ -2096,6 +2098,7 @@ export async function parsePdfWithMineruLocal(
   options = getMineruLocalOptions(),
   serverCommand = getMineruLocalServerCommand(),
 ): Promise<MinerUResult> {
+  requireUnmanagedMode();
   const report = (stage: string) => {
     appLogger.debug(`MinerU local: ${stage}`);
     onProgress?.(stage);
@@ -2184,6 +2187,7 @@ async function testOssViaCurl(ossUrl: string): Promise<boolean> {
 }
 
 export async function testMineruConnection(apiKey: string): Promise<void> {
+  requireUnmanagedMode();
   const result = await httpJson(
     "GET",
     `${getMineruApiBase()}/extract-results/batch/_test`,
@@ -2275,6 +2279,7 @@ export async function testMineruConnection(apiKey: string): Promise<void> {
 }
 
 export async function testMineruLocalConnection(baseUrl: string) {
+  requireUnmanagedMode();
   return detectMineruLocalService(baseUrl, getMineruLocalOptions().apiKey);
 }
 

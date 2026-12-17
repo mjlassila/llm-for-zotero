@@ -1,3 +1,8 @@
+import {
+  enterpriseStatus,
+  isEnterpriseMode,
+  refreshEnterpriseModels,
+} from "./enterprisePolicy";
 import { DEFAULT_TEMPERATURE } from "./llmDefaults";
 import {
   normalizeMaxTokens,
@@ -633,6 +638,7 @@ function resolveRuntimeProviderProtocol(
   group: ModelProviderGroup,
   modelEntry?: ModelProviderModel,
 ): ProviderProtocol {
+  if (isEnterpriseMode()) return "openai_chat_compat";
   const authMode = normalizeProviderAuthMode(group.authMode);
   const presetId = resolveProviderPresetId(group);
   const fallback =
@@ -892,6 +898,24 @@ function readModelProviderGroupsShared(): {
   key: string | null;
   groups: ModelProviderGroup[];
 } {
+  const managed = enterpriseStatus();
+  if (managed.kind === "blocked") return { key: null, groups: [] };
+  if (managed.kind === "managed") {
+    const group: StandardModelProviderGroup = {
+      id: "enterprise",
+      apiBase: managed.apiBase,
+      apiKey: "",
+      authMode: "api_key",
+      presetIdOverride: "customized",
+      providerProtocol: "openai_chat_compat",
+      models: managed.models.map((model) => ({
+        id: "enterprise-" + encodeURIComponent(model),
+        model,
+        ...normalizeAdvancedModelConfig(),
+      })),
+    };
+    return { key: null, groups: [group] };
+  }
   const key = readModelProviderGroupsCacheKey();
   if (key !== null && key === cachedGroupsKey) {
     return { key, groups: cachedGroups };
@@ -935,6 +959,7 @@ export function setModelProviderGroups(
     notify?: boolean;
   } = {},
 ): void {
+  if (isEnterpriseMode()) return;
   storeModelProviderGroups(normalizeModelProviderGroups(groups));
   if (options.notify !== false) notifyModelProviderGroupsChanged();
 }
@@ -1175,11 +1200,17 @@ export function buildProviderCatalogIdentity(
   };
 }
 
+export async function refreshManagedModelEntries(): Promise<void> {
+  await refreshEnterpriseModels();
+  notifyModelProviderGroupsChanged();
+}
+
 /** Refresh live /models catalogs for all configured API-key provider groups. */
 export async function refreshConfiguredProviderModelCatalogs(options?: {
   force?: boolean;
   timeoutMs?: number;
 }): Promise<void> {
+  if (isEnterpriseMode()) return refreshManagedModelEntries();
   const groups = getModelProviderGroups();
   await refreshConfiguredModelCatalogs(
     groups

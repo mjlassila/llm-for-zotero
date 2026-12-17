@@ -1,3 +1,4 @@
+import { isEnterpriseMode } from "../utils/enterprisePolicy";
 import { config } from "../../package.json";
 import {
   pluginRepoSlug,
@@ -142,6 +143,7 @@ const inertDeps: PluginUpdateDeps = {
 let injectedDeps: PluginUpdateDeps | null = null;
 
 export function getPluginUpdateDeps(): PluginUpdateDeps {
+  if (isEnterpriseMode()) return inertDeps;
   if (injectedDeps) return injectedDeps;
   return __env__ === "test" ? inertDeps : realDeps;
 }

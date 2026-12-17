@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "../utils/enterprisePolicy";
 import { ensureModelCapabilities } from "../modelCapabilities";
 import { reanchorQuoteCitationsToClaims } from "../services/quotes/claimAnchoring";
 import {
@@ -827,6 +828,7 @@ export class AgentRuntime {
      */
     usageCountsAsQuestion?: boolean;
   }): Promise<AgentRuntimeOutcome> {
+    requireUnmanagedMode();
     const request = resolveAgentRuntimeRequest(params.request, {
       resolvePaperContext: this.paperContextResolver,
     });

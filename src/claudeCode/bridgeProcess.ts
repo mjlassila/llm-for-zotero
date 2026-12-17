@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "../utils/enterprisePolicy";
 declare const Zotero: any;
 
 import { resolveAddonRootUri } from "../agent/services/pdfPageService";
@@ -347,6 +348,7 @@ function summarizeOutput(tail: string): string {
 }
 
 async function launchBridge(): Promise<string> {
+  requireUnmanagedMode();
   let Subprocess: GeckoSubprocess;
   try {
     Subprocess = loadGeckoSubprocess();
@@ -565,6 +567,7 @@ async function adoptOwnWindowsBridge(): Promise<string | null> {
  * broken setup does not loop.
  */
 export async function ensureClaudeBridgeRunning(): Promise<string> {
+  requireUnmanagedMode();
   if (running) return running.baseUrl;
   if (startPromise) return startPromise;
   // People who do not use Claude Code mode never get a bridge, even when the
@@ -649,6 +652,7 @@ export async function claudeBridgeFetch(
   url: string,
   init?: RequestInit,
 ): Promise<Response> {
+  requireUnmanagedMode();
   const base = matchManagedClaudeBridgeBase(url);
   if (!base || !isManagedClaudeBridgeActive()) return fetch(url, init);
   const liveBase = await ensureClaudeBridgeRunning();

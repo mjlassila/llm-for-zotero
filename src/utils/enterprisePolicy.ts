@@ -1,0 +1,243 @@
+/**
+ * Machine policy, never a Zotero preference. The policy owns the route and
+ * credentials. The model picker only sees a snapshot of public catalog data.
+ */
+import { createAbortController } from "./apiHelpers";
+import {
+  isAbsoluteLocalPath,
+  joinLocalPath,
+  resolveHomeDir,
+} from "./localPath";
+
+declare const __requireEnterprisePolicy__: boolean;
+
+type Provider = {
+  organization: string;
+  apiBase: string;
+  apiKey: string;
+};
+
+type Policy =
+  | { kind: "unmanaged" }
+  | { kind: "blocked" }
+  | { kind: "managed"; provider: Provider };
+
+const blocked: Policy = { kind: "blocked" };
+
+export function parseEnterprisePolicy(source: string): Policy {
+  try {
+    const { enterpriseMode, organization, apiBase, apiKey } =
+      JSON.parse(source);
+    if (
+      enterpriseMode !== true ||
+      typeof apiBase !== "string" ||
+      !/^https?:\/\/(?!\/)[^\s\\?#@%]+$/.test(apiBase) ||
+      (organization !== undefined && typeof organization !== "string") ||
+      (apiKey !== undefined &&
+        (typeof apiKey !== "string" || /[^!-~]/.test(apiKey)))
+    )
+      return blocked;
+    const url = new URL(apiBase);
+    const loopback = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+    if (
+      (url.protocol !== "https:" && !loopback) ||
+      url.username ||
+      url.password ||
+      /\/\.{1,2}(?:\/|$)/.test(apiBase) ||
+      !/^\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]*$/.test(url.pathname)
+    )
+      return blocked;
+    return {
+      kind: "managed",
+      provider: {
+        organization: organization?.trim() || "your organization",
+        apiBase: url.href.replace(/\/$/, ""),
+        apiKey: apiKey || "",
+      },
+    };
+  } catch {
+    return blocked;
+  }
+}
+
+function policyPath() {
+  // __env__ is compiled into the plugin. Production must never consult
+  // a user-writable policy, even when the machine policy is missing.
+  if (typeof __env__ !== "undefined" && __env__ === "development") {
+    const home = resolveHomeDir();
+    if (!isAbsoluteLocalPath(home))
+      throw new Error("Cannot locate the Zotero user's home directory.");
+    return joinLocalPath(home, "Library", "LLMForZotero", "policy.json");
+  }
+  if (Zotero.isWin) return "C:\\ProgramData\\LLMForZotero\\policy.json";
+  if (Zotero.isMac)
+    return "/Library/Application Support/LLMForZotero/policy.json";
+  return "/etc/llm-for-zotero/policy.json";
+}
+
+type PolicyHost = { IOUtils?: { readUTF8(path: string): Promise<string> } };
+
+async function readPolicy(): Promise<Policy> {
+  try {
+    const io =
+      (globalThis as PolicyHost).IOUtils ??
+      (Zotero.getMainWindow() as PolicyHost)?.IOUtils;
+    if (!io) return blocked;
+    return parseEnterprisePolicy(await io.readUTF8(policyPath()));
+  } catch (error) {
+    // A missing file is the only opt-out in a standard installation.
+    if (
+      (error as Error)?.name === "NotFoundError" &&
+      !(
+        typeof __requireEnterprisePolicy__ !== "undefined" &&
+        __requireEnterprisePolicy__
+      )
+    ) {
+      return { kind: "unmanaged" };
+    }
+    return blocked;
+  }
+}
+
+// Bootstrap calls initialize before registering any surfaces. Keep the
+// decision for the lifetime of the plugin, including after a failed refresh.
+let policy: Policy =
+  typeof __requireEnterprisePolicy__ !== "undefined"
+    ? blocked
+    : { kind: "unmanaged" };
+let models: readonly string[] = [];
+let catalogError = false;
+
+export async function initializeEnterprisePolicy() {
+  policy = blocked;
+  models = [];
+  catalogError = false;
+  policy = await readPolicy();
+}
+
+export function isEnterpriseMode(): boolean {
+  return policy.kind !== "unmanaged";
+}
+
+export function requireUnmanagedMode(): void {
+  if (isEnterpriseMode()) throw new Error("Disabled by enterprise policy.");
+}
+
+export function enterpriseStatus() {
+  if (policy.kind !== "managed") return { kind: policy.kind } as const;
+  const { apiBase, organization } = policy.provider;
+  return {
+    kind: policy.kind,
+    apiBase,
+    organization,
+    models: [...models],
+    catalogError,
+  } as const;
+}
+
+async function currentProvider(): Promise<Provider> {
+  if (policy.kind === "managed") {
+    const previous = policy;
+    const current = await readPolicy();
+    if (
+      policy === previous &&
+      current.kind === "managed" &&
+      current.provider.apiBase === policy.provider.apiBase &&
+      current.provider.apiKey === policy.provider.apiKey
+    )
+      return current.provider;
+    policy = blocked;
+    models = [];
+  }
+  throw new Error("Enterprise policy unavailable or changed. Restart Zotero.");
+}
+
+function requestOptions(
+  provider: Provider,
+  signal?: AbortSignal | null,
+): RequestInit {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (provider.apiKey) headers.Authorization = "Bearer " + provider.apiKey;
+  return {
+    headers,
+    signal,
+    redirect: "error",
+    credentials: "omit",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+  };
+}
+
+// Startup and manual refresh can overlap. A slower response must never
+// restore an older catalog after a failed refresh.
+let refreshing: Promise<void> | undefined;
+export function refreshEnterpriseModels(): Promise<void> {
+  refreshing ??= loadCatalog().finally(() => {
+    refreshing = undefined;
+  });
+  return refreshing;
+}
+
+async function loadCatalog(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const controller = createAbortController();
+    timer = setTimeout(() => controller.abort(), 10000);
+    const provider = await currentProvider();
+    const fetchFn = ztoolkit.getGlobal("fetch") as typeof fetch;
+    const response = await fetchFn(provider.apiBase + "/models", {
+      ...requestOptions(provider, controller.signal),
+      method: "GET",
+    });
+    if (!response.ok) throw new Error();
+    const { data } = (await response.json()) as { data?: unknown };
+    if (!Array.isArray(data)) throw new Error();
+    const ids = new Set<string>();
+    for (const row of data) {
+      if (
+        typeof row?.id === "string" &&
+        row.id &&
+        row.id.trim() === row.id &&
+        !/[\x00-\x1f\x7f]/.test(row.id)
+      )
+        ids.add(row.id);
+    }
+    if (!ids.size) throw new Error();
+    models = [...ids];
+    catalogError = false;
+  } catch {
+    models = [];
+    catalogError = true;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+// Shared by streaming and non-streaming calls. Construct the actual request
+// here so legacy credentials, headers, redirects and retries cannot escape.
+export async function sendEnterpriseChat(
+  url: string,
+  init: RequestInit,
+  fetchFn: typeof fetch,
+) {
+  const provider = await currentProvider();
+  const endpoint = provider.apiBase + "/chat/completions";
+  if (
+    url !== endpoint ||
+    init.method !== "POST" ||
+    typeof init.body !== "string"
+  ) {
+    throw new Error("Request blocked by enterprise policy.");
+  }
+  const payload = JSON.parse(init.body);
+  if (!models.includes(payload?.model) || !Array.isArray(payload.messages)) {
+    throw new Error("Select an available model from the managed provider.");
+  }
+  return fetchFn(endpoint, {
+    ...requestOptions(provider, init.signal),
+    method: "POST",
+    body: init.body,
+  });
+}
