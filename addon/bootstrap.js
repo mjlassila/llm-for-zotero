@@ -6,6 +6,7 @@
  */
 
 var chromeHandle;
+var instance;
 
 function install(data, reason) {}
 
@@ -27,21 +28,24 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
   const ctx = { rootURI };
   ctx._globalThis = ctx;
 
-  Services.scriptloader.loadSubScript(
-    `${rootURI}/content/scripts/__addonRef__.js`,
-    ctx,
+  // Reload the installed bundle even when an XPI replaces another at
+  // the same path. Zotero also uses allowUnsafeURL for local jar:file: XPIs.
+  Services.scriptloader.loadSubScriptWithOptions(
+    `${rootURI}content/scripts/__addonRef__.js`,
+    { target: ctx, ignoreCache: true, allowUnsafeURL: true },
   );
-  await Zotero.__addonInstance__.hooks.onStartup({
+  instance = ctx.addon;
+  await instance.hooks.onStartup({
     isUpgrade: isUpgradeReason(reason),
   });
 }
 
 async function onMainWindowLoad({ window }, reason) {
-  await Zotero.__addonInstance__?.hooks.onMainWindowLoad(window);
+  await instance?.hooks.onMainWindowLoad(window);
 }
 
 async function onMainWindowUnload({ window }, reason) {
-  await Zotero.__addonInstance__?.hooks.onMainWindowUnload(window);
+  await instance?.hooks.onMainWindowUnload(window);
 }
 
 async function shutdown({ id, version, resourceURI, rootURI }, reason) {
@@ -49,13 +53,17 @@ async function shutdown({ id, version, resourceURI, rootURI }, reason) {
     return;
   }
 
-  await Zotero.__addonInstance__?.hooks.onShutdown({
-    isUpgrade: isUpgradeReason(reason),
-  });
-
-  if (chromeHandle) {
-    chromeHandle.destruct();
-    chromeHandle = null;
+  // A reinstall can start before asynchronous cleanup finishes. Never
+  // tear down the new instance's chrome registration in that case.
+  const retiring = instance;
+  const handle = chromeHandle;
+  instance = chromeHandle = null;
+  try {
+    if (retiring?.data.alive) {
+      await retiring.hooks.onShutdown({ isUpgrade: isUpgradeReason(reason) });
+    }
+  } finally {
+    handle?.destruct();
   }
 }
 

@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "../utils/enterprisePolicy";
 /**
  * The shared native transport for JSON web-search APIs (AnySearch, DeepSeek).
  * Requests run anonymously in a fresh cookie context, never follow redirects,
@@ -65,6 +66,7 @@ async function readLimitedResponse(response: Response): Promise<unknown> {
 export async function isolatedJsonTransport(
   request: Parameters<IsolatedJsonTransport>[0],
 ): ReturnType<IsolatedJsonTransport> {
+  requireUnmanagedMode();
   const zotero =
     typeof Zotero !== "undefined"
       ? Zotero

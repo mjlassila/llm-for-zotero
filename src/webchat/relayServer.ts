@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "../utils/enterprisePolicy";
 /**
  * [webchat] Embedded HTTP relay server for the ChatGPT web sync pipeline.
  *
@@ -1915,6 +1916,7 @@ export function relaySubmitQuery(opts: {
   force_new_chat?: boolean;
   delivery_contract_version?: number;
 }): { ok: boolean; seq: number; error?: string } {
+  requireUnmanagedMode();
   expireStaleClaimIfNeeded();
   if (S().status === "pending" || S().status === "running") {
     if (S().status === "running" && isRunningExpired()) {
@@ -2386,6 +2388,7 @@ export function isWebChatRelayRegistered(): boolean {
  * Idempotent; call when a WebChat provider is configured.
  */
 export function registerWebChatRelay(): void {
+  requireUnmanagedMode();
   if (!Zotero.Server?.Endpoints || isWebChatRelayRegistered()) return;
   for (const [path, EndpointClass] of Object.entries(ENDPOINTS)) {
     Zotero.Server.Endpoints[path] = EndpointClass;

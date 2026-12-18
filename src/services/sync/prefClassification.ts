@@ -51,6 +51,7 @@ const DECLARED_PREF_CLASSES: Record<DeclaredPrefName, PrefSyncClass> = {
   modelProviderGroups: "secret",
   modelProviderGroupsMigrationVersion: "never",
   lastUsedModelEntryId: "synced",
+  enterpriseManualModel: "device",
 
   readerChoiceAgent: "synced",
   readerChoiceCodex: "synced",

@@ -168,6 +168,48 @@ describe("workflow: plugin in-place update", function () {
     );
   });
 
+  it("replaces a same-version instance and shows Settings after reinstall", async function () {
+    await stopPlugin(pluginAddon);
+    const stale = leaveOldVersionBehind();
+    const previous = pluginGlobal();
+    previous.data.version = version;
+    const id = config.addonRef + "-preferences";
+    // Let Zotero finish its normal shutdown observer before simulating a
+    // leftover registration pointing at a file no longer in the XPI.
+    await until(
+      () => !Zotero.PreferencePanes.pluginPanes.some((pane) => pane.id === id),
+      "previous pane retired",
+    );
+    await Zotero.PreferencePanes.register({
+      pluginID: config.addonID,
+      id,
+      label: "llm-for-zotero",
+      src: "content/removed.xhtml",
+    });
+    await startPlugin(pluginAddon, previous);
+    assert.isFalse(stale.staleHooksCalled());
+    assert.lengthOf(
+      Zotero.PreferencePanes.pluginPanes.filter((pane) => pane.id === id),
+      1,
+    );
+    const win = (Zotero.Utilities.Internal as any).openPreferences(
+      id,
+    ) as Window;
+    try {
+      await until(() => {
+        const pane = win.document.querySelector(
+          "#" + config.addonRef + "-prefs, #" + config.addonRef + "-enterprise",
+        );
+        return Boolean(
+          pane?.getBoundingClientRect().height &&
+          pane.querySelector("input, button"),
+        );
+      }, "the installed pane has visible settings controls");
+    } finally {
+      win.close();
+    }
+  });
+
   it("restarts into one fresh copy of its window DOM, replacing an old version's leftovers", async function () {
     const before = Zotero.getMainWindows().map(windowState);
     for (const state of before) {

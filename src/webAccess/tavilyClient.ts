@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "../utils/enterprisePolicy";
 import { fnv1a32Raw } from "../utils/fnv1a";
 import type {
   WebAccessProvider,
@@ -56,6 +57,7 @@ function parseJsonBody(text: string): unknown {
 async function defaultTavilyTransport(
   params: Parameters<TavilyTransport>[0],
 ): Promise<TavilyTransportResponse> {
+  requireUnmanagedMode();
   const zoteroHttp = (
     globalThis as typeof globalThis & {
       Zotero?: typeof Zotero;

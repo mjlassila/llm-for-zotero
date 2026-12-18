@@ -21,6 +21,7 @@ declare namespace _ZoteroTypes {
       "apiKey": string;
       "model": string;
       "modelProviderGroups": string;
+      "enterpriseManualModel": string;
       "modelProviderGroupsMigrationVersion": number;
       "lastUsedModelEntryId": string;
       "readerChoiceAgent": string;

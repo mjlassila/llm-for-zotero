@@ -1,3 +1,4 @@
+import { isEnterpriseMode } from "../../utils/enterprisePolicy";
 import { appLogger } from "../../core/logging";
 import { isValidReasoningLevelId } from "../../modelCapabilities";
 import {
@@ -112,11 +113,11 @@ export function getBoolPref(key: string, defaultValue = false): boolean {
 }
 
 export function getAgentModeEnabled(): boolean {
-  return getBoolPref("enableAgentMode", true);
+  return !isEnterpriseMode() && getBoolPref("enableAgentMode", true);
 }
 
 export function getClaudeCodeModeEnabled(): boolean {
-  return getBoolPref("enableClaudeCodeMode", false);
+  return !isEnterpriseMode() && getBoolPref("enableClaudeCodeMode", false);
 }
 
 const LAST_RUNTIME_MODE_PREF_KEY = "lastUsedRuntimeMode";

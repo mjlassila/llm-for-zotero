@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "./enterprisePolicy";
 /**
  * PDF file upload preprocessors for providers that support server-side
  * document processing (Qwen/DashScope, Kimi/Moonshot).
@@ -15,6 +16,7 @@ type UploadResult = {
 };
 
 function getFetch(): typeof fetch {
+  requireUnmanagedMode();
   return ztoolkit.getGlobal("fetch") as typeof fetch;
 }
 

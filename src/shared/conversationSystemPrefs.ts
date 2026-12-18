@@ -1,3 +1,4 @@
+import { isEnterpriseMode } from "../utils/enterprisePolicy";
 /**
  * Preferences that belong to conversation systems as a whole: which system
  * the panel uses, and whether each runtime's mode is turned on.
@@ -16,6 +17,7 @@ const CONVERSATION_SYSTEM_PREF = "conversationSystem";
 
 /** The stored system, or null when the pref is missing or unrecognized. */
 export function getStoredConversationSystemPref(): ConversationSystem | null {
+  if (isEnterpriseMode()) return "upstream";
   return normalizeConversationSystem(
     getZoteroPrefs()?.get?.(prefKey(CONVERSATION_SYSTEM_PREF), true),
   );
@@ -48,6 +50,7 @@ function readBooleanPref(key: string): boolean {
 export function isRuntimeConversationSystemEnabled(
   system: RuntimeConversationSystem,
 ): boolean {
+  if (isEnterpriseMode()) return false;
   return readBooleanPref(
     RUNTIME_CONVERSATION_SYSTEM_DESCRIPTORS[system].enablePref,
   );
@@ -79,6 +82,7 @@ const ADDED_RUNTIME_SYSTEMS_PREF = "addedRuntimeSystems";
 
 /** The runtimes the user added, in registry order. */
 export function getAddedRuntimeSystems(): RuntimeConversationSystem[] {
+  if (isEnterpriseMode()) return [];
   const raw = String(
     getZoteroPrefs()?.get?.(prefKey(ADDED_RUNTIME_SYSTEMS_PREF), true) || "",
   );

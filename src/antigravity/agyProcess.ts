@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "../utils/enterprisePolicy";
 /**
  * Starting and pooling `agy acp` processes.
  *
@@ -240,6 +241,7 @@ export async function startAgyClient(
   // Read before the launch, so an upgrade that lands during startup still
   // counts as a change on the next use.
   const launchFingerprint = await readLaunchFingerprint([binary]);
+  requireUnmanagedMode();
   const Subprocess = loadGeckoSubprocess();
   let child;
   try {

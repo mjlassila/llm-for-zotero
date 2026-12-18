@@ -1,0 +1,31 @@
+<vbox
+  id="__addonRef__-enterprise"
+  onload="Zotero.__addonInstance__.hooks.onPrefsEvent('load', {window: this.ownerDocument.defaultView})"
+  xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+  xmlns:html="http://www.w3.org/1999/xhtml"
+>
+  <html:h2>Enterprise mode</html:h2>
+  <html:p id="__addonRef__-managed-provider"></html:p>
+  <html:div>
+    <html:label for="__addonRef__-managed-key">API key</html:label>
+    <html:input type="password" id="__addonRef__-managed-key" autocomplete="off" spellcheck="false" disabled="disabled" />
+    <html:button type="button" id="__addonRef__-managed-apply-key" disabled="disabled">Save API key</html:button>
+    <html:button type="button" id="__addonRef__-managed-clear-key" disabled="disabled">Clear key</html:button>
+  </html:div>
+  <html:p id="__addonRef__-managed-key-status" role="status"></html:p>
+  <html:p id="__addonRef__-managed-status" role="status"></html:p>
+  <html:div id="__addonRef__-managed-model-controls">
+    <html:div>
+      <html:label for="__addonRef__-managed-model">Model ID</html:label>
+      <html:input type="text" id="__addonRef__-managed-model" placeholder="e.g. org/model:latest" disabled="disabled" />
+      <html:button type="button" id="__addonRef__-managed-save" disabled="disabled">Use this model</html:button>
+    </html:div>
+    <html:p>Enter the exact ID supported by your provider to skip automatic discovery. You can switch back to discovery at any time.</html:p>
+    <html:div>
+      <html:button id="__addonRef__-managed-refresh" disabled="disabled">
+        Refresh models
+      </html:button>
+    </html:div>
+  </html:div>
+  <html:p>Only the managed provider is available. External assistants, agent tools, web search, MinerU and plugin sync are disabled.</html:p>
+</vbox>

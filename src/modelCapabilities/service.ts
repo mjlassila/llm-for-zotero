@@ -1,3 +1,4 @@
+import { isEnterpriseMode } from "../utils/enterprisePolicy";
 import {
   getAnthropicReasoningProfileForModel,
   getDeepseekReasoningProfileForModel,
@@ -125,6 +126,7 @@ function normalizeApiBase(value: unknown): string {
 }
 
 function getFetch(): typeof fetch | undefined {
+  if (isEnterpriseMode()) return undefined;
   if (runtime.fetch) return runtime.fetch;
   const globalFetch = (globalThis as unknown as { fetch?: typeof fetch }).fetch;
   if (globalFetch) return globalFetch.bind(globalThis);

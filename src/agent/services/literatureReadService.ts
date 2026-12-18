@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "../../utils/enterprisePolicy";
 import { appLogger } from "../../core/logging";
 import { getOpenAlexApiKey } from "../../webAccess/prefs";
 import {
@@ -236,6 +237,7 @@ async function httpGet(
   accept: string,
   extraHeaders?: Record<string, string>,
 ): Promise<HttpOutcome> {
+  requireUnmanagedMode();
   await waitForHostSlot(url);
   const http = (globalThis as { Zotero?: { HTTP?: ZoteroHttpLike } }).Zotero
     ?.HTTP;

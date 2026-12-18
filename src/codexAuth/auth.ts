@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "../utils/enterprisePolicy";
 import { getCodexHomePref } from "../utils/codexHomePref";
 import { getLocalParentPath, joinLocalPath } from "../utils/localPath";
 import { trimmedString } from "../core/values";
@@ -229,6 +230,7 @@ async function defaultWriteText(path: string, content: string): Promise<void> {
 }
 
 function getFetch(dependencies?: CodexAuthDependencies): typeof fetch {
+  requireUnmanagedMode();
   if (dependencies?.fetchFn) return dependencies.fetchFn;
   const toolkitFetch = ztoolkit.getGlobal("fetch") as typeof fetch | undefined;
   if (toolkitFetch) return toolkitFetch;

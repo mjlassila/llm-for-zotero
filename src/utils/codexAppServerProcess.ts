@@ -1,3 +1,4 @@
+import { requireUnmanagedMode } from "./enterprisePolicy";
 import { createAbortController } from "./apiHelpers";
 import type {
   ReasoningConfig,
@@ -313,6 +314,7 @@ export class CodexAppServerProcess {
   static async spawn(
     options: CodexAppServerProcessOptions = {},
   ): Promise<CodexAppServerProcess> {
+    requireUnmanagedMode();
     if (launchChildForTests) {
       return CodexAppServerProcess.startAndInitialize(
         launchChildForTests(),
