@@ -2,7 +2,7 @@ import { config } from "../../package.json";
 import {
   enterpriseStatus,
   setEnterpriseManualModel,
-  setEnterpriseSessionKey,
+  setEnterpriseUserKey,
 } from "../utils/enterprisePolicy";
 import {
   notifyModelProviderGroupsChanged,
@@ -51,7 +51,8 @@ export function registerEnterprisePreferences(doc: Document) {
     key.disabled = applyKey.disabled =
       policy.kind !== "managed" || policy.keySource === "policy";
     clearKey.disabled =
-      policy.kind !== "managed" || policy.keySource !== "session";
+      policy.kind !== "managed" ||
+      (policy.keySource !== "saved" && policy.keySource !== "unavailable");
     if (policy.kind !== "managed") {
       key.value = "";
       keyStatus.textContent = "";
@@ -65,9 +66,11 @@ export function registerEnterprisePreferences(doc: Document) {
     keyStatus.textContent =
       policy.keySource === "policy"
         ? "Your administrator supplies the API key."
-        : policy.keySource === "session"
-          ? "A key is in use until you clear it or restart Zotero."
-          : "Optional. Enter the key without the Bearer prefix. It stays in memory for this session.";
+        : policy.keySource === "unavailable"
+          ? "Could not read the saved API key. Unlock credential storage and restart Zotero, or replace or clear the key."
+          : policy.keySource === "saved"
+            ? "API key saved for this provider. Enter a new key to replace it."
+            : "Optional. Enter the key without the Bearer prefix. It stays saved until you clear it.";
     button.textContent = policy.manualModel
       ? "Use automatic discovery"
       : "Refresh models";
@@ -87,8 +90,10 @@ export function registerEnterprisePreferences(doc: Document) {
   const changeKey = async (value: string | null) => {
     key.value = "";
     try {
-      setEnterpriseSessionKey(value);
+      applyKey.disabled = clearKey.disabled = true;
+      await setEnterpriseUserKey(value);
     } catch (error) {
+      render();
       keyStatus.textContent =
         error instanceof Error ? error.message : "Could not apply API key.";
       return;

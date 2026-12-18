@@ -70,12 +70,18 @@ which must enforce model access. This follows the system policy approach in
 
 If the policy omits `apiKey` or leaves it empty, users can enter a personal token
 in **Settings → llm-for-zotero → API key**. Check the displayed endpoint,
-paste the token without the Bearer prefix and click **Use key for this session**.
-The field clears immediately. Model discovery retries automatically unless a
-manual model is selected. The plugin uses the token only for the approved
-provider's catalog and chat requests. It keeps the token in memory and never
-writes it to preferences or sync. Click **Clear key** to stop using it or
-restart Zotero. With neither key present, requests omit Authorization.
+paste the token without the Bearer prefix and click **Save API key**.
+The field goes blank. Model discovery retries unless a manual model is selected.
+
+Zotero encrypts the key using its OS key store and saves it in the profile's
+login manager for this exact API base, including its path. It survives restarts
+until you replace it or click **Clear key**. An administrator-supplied key
+takes precedence without deleting the personal key. The plugin never writes
+personal keys to preferences or sync.
+
+If the saved key cannot be read, requests stop. Unlock credential storage
+and restart Zotero, or replace or clear the key. With neither key present,
+requests omit Authorization.
 
 ## Manual model selection
 

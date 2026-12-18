@@ -1,3 +1,4 @@
+import { readEnterpriseKey, writeEnterpriseKey } from "./enterpriseCredentials";
 /**
  * Machine policy, never a Zotero preference. The policy owns the route and
  * credentials. The model picker only sees a snapshot of public catalog data.
@@ -110,16 +111,33 @@ let models: readonly string[] = [];
 let catalogError = false;
 let manualModel = "";
 // Keep user credentials out of preferences, sync, and model metadata.
-let sessionKey = "";
+let personalKey = "";
 let credentialGeneration = 0;
 
-export function setEnterpriseSessionKey(value: string | null) {
+let keyReadFailed = false;
+let writingKey = false;
+export async function setEnterpriseUserKey(value: string | null) {
   if (policy.kind !== "managed" || policy.provider.apiKey)
     throw new Error("The API key is controlled by policy.");
   const key = value?.trim() ?? "";
   if (value !== null && (!key || /[^!-~]/.test(key)))
     throw new Error("Enter the API key without the Bearer prefix or spaces.");
-  sessionKey = key;
+  if (writingKey)
+    throw new Error("A credential change is already in progress.");
+  const current = policy;
+  writingKey = true;
+  try {
+    await writeEnterpriseKey(current.provider.apiBase, key);
+  } catch {
+    throw new Error(
+      "Could not update the saved API key. Check Zotero credential storage and try again.",
+    );
+  } finally {
+    writingKey = false;
+  }
+  if (policy !== current) throw new Error("Policy changed. Restart Zotero.");
+  keyReadFailed = false;
+  personalKey = key;
   credentialGeneration++;
   refreshing = undefined;
   models = [];
@@ -160,14 +178,22 @@ export function setEnterpriseManualModel(value: string | null) {
 
 export async function initializeEnterprisePolicy() {
   policy = blocked;
-  sessionKey = "";
+  personalKey = "";
   credentialGeneration++;
   refreshing = undefined;
   models = [];
   catalogError = false;
   manualModel = "";
+  keyReadFailed = false;
   policy = await readPolicy();
   if (policy.kind === "managed") {
+    if (!policy.provider.apiKey) {
+      try {
+        personalKey = await readEnterpriseKey(policy.provider.apiBase);
+      } catch {
+        keyReadFailed = true;
+      }
+    }
     const raw = readStringPref(manualPref);
     if (!raw) return;
     try {
@@ -200,9 +226,11 @@ export function enterpriseStatus() {
     organization,
     keySource: policy.provider.apiKey
       ? "policy"
-      : sessionKey
-        ? "session"
-        : "none",
+      : personalKey
+        ? "saved"
+        : keyReadFailed
+          ? "unavailable"
+          : "none",
     manualModel,
     models: [...activeModels()],
     catalogError,
@@ -210,6 +238,10 @@ export function enterpriseStatus() {
 }
 
 async function currentProvider(): Promise<Provider> {
+  if (keyReadFailed)
+    throw new Error(
+      "Cannot read the saved API key. Unlock credential storage and restart Zotero, or replace or clear the key.",
+    );
   if (policy.kind === "managed") {
     const previous = policy;
     const current = await readPolicy();
@@ -221,7 +253,7 @@ async function currentProvider(): Promise<Provider> {
     )
       return current.provider;
     policy = blocked;
-    sessionKey = "";
+    personalKey = "";
     credentialGeneration++;
     models = [];
   }
@@ -235,7 +267,7 @@ function requestOptions(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  const key = provider.apiKey || sessionKey;
+  const key = provider.apiKey || personalKey;
   if (key) headers.Authorization = "Bearer " + key;
   return {
     headers,

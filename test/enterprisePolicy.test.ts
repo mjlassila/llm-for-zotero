@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
 import {
+  setEnterpriseUserKey,
   enterpriseStatus,
   initializeEnterprisePolicy,
   isEnterpriseMode,
@@ -51,7 +52,37 @@ beforeEach(async () => {
   catalog = {
     data: [{ id: "one" }, { id: "org/two" }, { id: "one" }, { id: "" }],
   };
+  class Login {
+    constructor(
+      public origin: string,
+      _form: null,
+      public httpRealm: string,
+      _user: string,
+      public password: string,
+    ) {}
+  }
+  const logins: Login[] = [];
+  const secrets = new Map<string, string>();
   Object.assign(globalThis, {
+    Components: {
+      interfaces: { nsILoginInfo: {} },
+      Constructor: function () {
+        return Login;
+      },
+    },
+    Services: {
+      logins: {
+        searchLoginsAsync: async ({ origin, httpRealm }: Login) =>
+          logins.filter(
+            (l) => l.origin === origin && l.httpRealm === httpRealm,
+          ),
+        addLoginAsync: async (login: Login) => logins.push(login),
+        modifyLoginAsync: async (old: Login, next: Login) =>
+          logins.splice(logins.indexOf(old), 1, next),
+        removeLoginAsync: async (login: Login) =>
+          logins.splice(logins.indexOf(login), 1),
+      },
+    },
     IOUtils: {
       readUTF8: async () => {
         if (source instanceof Error) throw source;
@@ -59,6 +90,15 @@ beforeEach(async () => {
       },
     },
     Zotero: {
+      OSKeyStore: {
+        encrypt: async (value: string) => {
+          const id = String(secrets.size);
+          secrets.set(id, value);
+          return id;
+        },
+        decrypt: async (id: string) => secrets.get(id),
+        isEncrypted: (id: string) => secrets.has(id),
+      },
       Prefs: {
         get: (name: string) =>
           name.endsWith(".conversationSystem")
@@ -451,7 +491,7 @@ test("a manual model cannot carry over to another approved endpoint", async () =
   assert.equal(requests[0].url, "https://other.example.test/v1/models");
 });
 
-test("Settings applies a session key to discovery and chat, supports replacement and clearing, and forgets it on restart", async (t) => {
+test("Settings persists a replacement key across restarts until cleared", async (t) => {
   source = JSON.stringify({ ...policy, apiKey: "" });
   await initializeEnterprisePolicy();
   const { elements, unload } = await openSettings();
@@ -483,10 +523,14 @@ test("Settings applies a session key to discovery and chat, supports replacement
   input.value = "replacement";
   await apply.onclick!({} as MouseEvent);
   assert.equal(auth(), "Bearer replacement");
+  await initializeEnterprisePolicy();
+  await refreshManagedModelEntries();
+  assert.equal(auth(), "Bearer replacement");
+  await callLLM({ prompt: "synthetic" });
+  assert.equal(auth(), "Bearer replacement");
   await clear.onclick!({} as MouseEvent);
   assert.equal(auth(), null);
-  input.value = "temporary";
-  await apply.onclick!({} as MouseEvent);
+
   await initializeEnterprisePolicy();
   await refreshManagedModelEntries();
   assert.equal(auth(), null);
@@ -498,13 +542,59 @@ test("a policy key cannot be shown, replaced or cleared through user settings", 
   const input = elements["llmforzotero-managed-key"] as HTMLInputElement;
   assert.equal(input.disabled, true);
   assert.equal(input.value, "");
-  const { setEnterpriseSessionKey } =
-    await import("../src/utils/enterprisePolicy");
-  assert.throws(() => setEnterpriseSessionKey("other"), /policy/);
-  assert.throws(() => setEnterpriseSessionKey(null), /policy/);
+
+  await assert.rejects(setEnterpriseUserKey("other"), /policy/);
+  await assert.rejects(setEnterpriseUserKey(null), /policy/);
   await refreshManagedModelEntries();
   assert.equal(
     new Headers(requests[0].init.headers).get("Authorization"),
     "Bearer " + policy.apiKey,
   );
+});
+
+test("saved credentials are scoped to the endpoint and yield to policy", async () => {
+  source = JSON.stringify({ ...policy, apiKey: "" });
+  await initializeEnterprisePolicy();
+  await setEnterpriseUserKey("personal");
+  for (const [base, key, expected] of [
+    [apiBase + "/second", "", null],
+    [apiBase, policy.apiKey, "Bearer test-managed"],
+    [apiBase, "", "Bearer personal"],
+  ]) {
+    source = JSON.stringify({ ...policy, apiBase: base, apiKey: key });
+    await initializeEnterprisePolicy();
+    await refreshManagedModelEntries();
+    assert.equal(
+      new Headers(requests.at(-1)?.init.headers).get("Authorization"),
+      expected,
+    );
+  }
+});
+test("storage failures preserve the old key and block requests until recovery", async () => {
+  source = JSON.stringify({ ...policy, apiKey: "" });
+  await initializeEnterprisePolicy();
+  await setEnterpriseUserKey("original");
+  Object.assign(Zotero.OSKeyStore, {
+    encrypt: async () => {
+      throw new Error("private");
+    },
+  });
+  await assert.rejects(setEnterpriseUserKey("replacement"), /Could not update/);
+  await initializeEnterprisePolicy();
+  await refreshManagedModelEntries();
+  assert.equal(
+    new Headers(requests[0].init.headers).get("Authorization"),
+    "Bearer original",
+  );
+  Object.assign(Zotero.OSKeyStore, {
+    decrypt: async () => {
+      throw new Error("private");
+    },
+  });
+  await initializeEnterprisePolicy();
+  await refreshManagedModelEntries();
+  assert.equal(requests.length, 1);
+  await setEnterpriseUserKey(null);
+  await refreshManagedModelEntries();
+  assert.equal(requests.length, 2);
 });
