@@ -14,20 +14,3 @@ export function pluginStylesheetHref(
     pluginVersion,
   )}`;
 }
-
-/**
- * Decides whether a freshly loaded plugin script installs its own addon
- * object. Reusing the existing one is only right when it is alive and comes
- * from this same bundle; otherwise bootstrap would call the old version's
- * hooks. Versions before this check stored no version, so they never match.
- */
-export function shouldReplaceAddonInstance(
-  existing: unknown,
-  bundledVersion: string,
-): boolean {
-  if (!existing || typeof existing !== "object") return true;
-  const data = (existing as { data?: { alive?: unknown; version?: unknown } })
-    .data;
-  if (!data || data.alive === false) return true;
-  return data.version !== bundledVersion;
-}

@@ -11,6 +11,7 @@ import {
 import { initLocale } from "./utils/locale";
 import { initI18n } from "./utils/i18n";
 import { initializeModelCapabilityRegistry } from "./modelCapabilities";
+import { registerSettingsPane } from "./modules/settingsPane";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { config, PREFERENCES_PANE_ID } from "./modules/contextPanel/constants";
 import {
@@ -728,7 +729,20 @@ async function runStartupSequence(): Promise<void> {
     );
   }
 
-  registerPrefsPane();
+  try {
+    stopWatchingSettingsPane = await registerSettingsPane(
+      PREFERENCES_PANE_ID,
+      isEnterpriseMode(),
+    );
+  } catch (error) {
+    appLogger.error("LLM: settings pane registration failed", error);
+    Zotero.logError(error instanceof Error ? error : new Error(String(error)));
+  }
+  if (startupLifecycle.isStopped()) {
+    stopWatchingSettingsPane?.();
+    stopWatchingSettingsPane = null;
+    return;
+  }
   if (isEnterpriseMode()) {
     runDeferredStartupTask("managed provider models", async () => {
       const { refreshManagedModelEntries } =
@@ -864,15 +878,7 @@ function registerMainWindow(win: _ZoteroTypes.MainWindow): void {
   ensureShortcutPrefWatcher();
 }
 
-function registerPrefsPane() {
-  Zotero.PreferencePanes.register({
-    pluginID: addon.data.config.addonID,
-    id: PREFERENCES_PANE_ID,
-    src: `chrome://${addon.data.config.addonRef}/content/${isEnterpriseMode() ? "enterprisePreferences" : "preferences"}.xhtml`,
-    label: "llm-for-zotero",
-    image: `chrome://${addon.data.config.addonRef}/content/icons/icon.svg`,
-  });
-}
+let stopWatchingSettingsPane: (() => void) | null = null;
 
 async function onMainWindowUnload(win: Window): Promise<void> {
   startupLifecycle.onMainWindowUnload(win as _ZoteroTypes.MainWindow);
@@ -903,11 +909,11 @@ async function runShutdownStep(
 
 async function onShutdown(reason: PluginLifecycleReason = {}): Promise<void> {
   try {
+    stopWatchingSettingsPane?.();
+    stopWatchingSettingsPane = null;
     await shutdownPlugin(reason);
   } finally {
-    // Always retire this object, even after a failed step. src/index.ts
-    // reuses an object it finds alive, so the next load would run these old
-    // hooks. Delete the global only while it is still this object.
+    // A replacement may already have published its own instance.
     addon.data.alive = false;
     const instanceKey = addon.data.config.addonInstance;
     // @ts-expect-error - Plugin instance is not typed
