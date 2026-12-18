@@ -1,8 +1,9 @@
+import {
+  normalizeEnterpriseBase,
+  validModelId,
+  fixedEnterpriseProvider,
+} from "./enterpriseConfig";
 import { readEnterpriseKey, writeEnterpriseKey } from "./enterpriseCredentials";
-/**
- * Machine policy, never a Zotero preference. The policy owns the route and
- * credentials. The model picker only sees a snapshot of public catalog data.
- */
 import { readStringPref, writePref } from "./pluginPrefs";
 import { createAbortController } from "./apiHelpers";
 import {
@@ -12,11 +13,15 @@ import {
 } from "./localPath";
 
 declare const __requireEnterprisePolicy__: boolean;
+declare const __fixedEnterpriseProvider__: ReturnType<
+  typeof fixedEnterpriseProvider
+> | null;
 
 type Provider = {
   organization: string;
   apiBase: string;
   apiKey: string;
+  fixedModel?: string;
 };
 
 type Policy =
@@ -30,30 +35,20 @@ export function parseEnterprisePolicy(source: string): Policy {
   try {
     const { enterpriseMode, organization, apiBase, apiKey } =
       JSON.parse(source);
+    const base = normalizeEnterpriseBase(apiBase);
     if (
       enterpriseMode !== true ||
-      typeof apiBase !== "string" ||
-      !/^https?:\/\/(?!\/)[^\s\\?#@%]+$/.test(apiBase) ||
+      !base ||
       (organization !== undefined && typeof organization !== "string") ||
       (apiKey !== undefined &&
         (typeof apiKey !== "string" || /[^!-~]/.test(apiKey)))
-    )
-      return blocked;
-    const url = new URL(apiBase);
-    const loopback = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
-    if (
-      (url.protocol !== "https:" && !loopback) ||
-      url.username ||
-      url.password ||
-      /\/\.{1,2}(?:\/|$)/.test(apiBase) ||
-      !/^\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]*$/.test(url.pathname)
     )
       return blocked;
     return {
       kind: "managed",
       provider: {
         organization: organization?.trim() || "your organization",
-        apiBase: url.href.replace(/\/$/, ""),
+        apiBase: base,
         apiKey: apiKey || "",
       },
     };
@@ -81,6 +76,26 @@ type PolicyHost = { IOUtils?: { readUTF8(path: string): Promise<string> } };
 
 async function readPolicy(): Promise<Policy> {
   try {
+    // Fixed builds never consult a file, even when the embedded values
+    // are invalid. Only the URL and model cross the build boundary.
+    if (
+      typeof __fixedEnterpriseProvider__ !== "undefined" &&
+      __fixedEnterpriseProvider__ !== null
+    ) {
+      const { apiBase, model } = fixedEnterpriseProvider(
+        __fixedEnterpriseProvider__.apiBase,
+        __fixedEnterpriseProvider__.model,
+      );
+      return {
+        kind: "managed",
+        provider: {
+          apiBase,
+          fixedModel: model,
+          organization: "your organization",
+          apiKey: "",
+        },
+      };
+    }
     const io =
       (globalThis as PolicyHost).IOUtils ??
       (Zotero.getMainWindow() as PolicyHost)?.IOUtils;
@@ -145,17 +160,9 @@ export async function setEnterpriseUserKey(value: string | null) {
 }
 const manualPref = "enterpriseManualModel";
 
-function validModelId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.trim() === value &&
-    !/[\x00-\x1f\x7f]/.test(value) &&
-    !/[\ud800-\udfff]/u.test(value)
-  );
-}
-
 function activeModels(): readonly string[] {
+  if (policy.kind !== "managed") return [];
+  if (policy.provider.fixedModel) return [policy.provider.fixedModel];
   return manualModel ? [manualModel] : models;
 }
 
@@ -164,6 +171,8 @@ function activeModels(): readonly string[] {
 export function setEnterpriseManualModel(value: string | null) {
   if (policy.kind !== "managed")
     throw new Error("Enterprise policy unavailable.");
+  if (policy.provider.fixedModel)
+    throw new Error("The model is fixed by this build.");
   const model = value?.trim() ?? "";
   if (value !== null && !validModelId(model))
     throw new Error("Enter a nonempty model ID without control characters.");
@@ -194,6 +203,7 @@ export async function initializeEnterprisePolicy() {
         keyReadFailed = true;
       }
     }
+    if (policy.provider.fixedModel) return;
     const raw = readStringPref(manualPref);
     if (!raw) return;
     try {
@@ -231,6 +241,7 @@ export function enterpriseStatus() {
         : keyReadFailed
           ? "unavailable"
           : "none",
+    fixedModel: policy.provider.fixedModel,
     manualModel,
     models: [...activeModels()],
     catalogError,
@@ -249,6 +260,7 @@ async function currentProvider(): Promise<Provider> {
       policy === previous &&
       current.kind === "managed" &&
       current.provider.apiBase === policy.provider.apiBase &&
+      current.provider.fixedModel === policy.provider.fixedModel &&
       current.provider.apiKey === policy.provider.apiKey
     )
       return current.provider;
@@ -283,7 +295,8 @@ function requestOptions(
 // restore an older catalog after a failed refresh.
 let refreshing: Promise<void> | undefined;
 export function refreshEnterpriseModels(): Promise<void> {
-  if (manualModel || policy.kind !== "managed") return Promise.resolve();
+  if (policy.kind !== "managed" || policy.provider.fixedModel || manualModel)
+    return Promise.resolve();
   const generation = credentialGeneration;
   refreshing ??= loadCatalog(generation).finally(() => {
     if (generation === credentialGeneration) refreshing = undefined;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
 import {
   setEnterpriseUserKey,
+  setEnterpriseManualModel,
   enterpriseStatus,
   initializeEnterprisePolicy,
   isEnterpriseMode,
@@ -393,6 +394,7 @@ async function openSettings() {
   const elements = Object.fromEntries(
     [
       "model",
+      "model-controls",
       "save",
       "refresh",
       "status",
@@ -597,4 +599,136 @@ test("storage failures preserve the old key and block requests until recovery", 
   await setEnterpriseUserKey(null);
   await refreshManagedModelEntries();
   assert.equal(requests.length, 2);
+});
+
+test("fixed build validates the API base and model at build time", async () => {
+  const { fixedEnterpriseProvider } =
+    await import("../src/utils/enterpriseConfig");
+  const model = "org/local:7b";
+  assert.deepEqual(
+    fixedEnterpriseProvider("http://127.0.0.1:8000/v1/", model),
+    {
+      apiBase: "http://127.0.0.1:8000/v1",
+      model,
+    },
+  );
+  for (const bad of [
+    undefined,
+    "",
+    "http://insecure.example/v1",
+    apiBase + "?key=secret",
+    apiBase + "/chat/completions",
+    apiBase + "/models",
+    "https://key@llm.test/v1",
+  ]) {
+    assert.throws(() => fixedEnterpriseProvider(bad, model), /LLM_API_BASE/);
+  }
+  for (const bad of [undefined, "", " ", " padded", "bad\nid"]) {
+    assert.throws(() => fixedEnterpriseProvider(apiBase, bad), /LLM_MODEL_ID/);
+  }
+});
+
+test("fixed enterprise uses only the embedded route and model, with personal key storage", async (t) => {
+  const model = "org/fixed:7b";
+  const fixed = { apiBase, model };
+  let fileReads = 0;
+  Object.assign(globalThis, {
+    __fixedEnterpriseProvider__: fixed,
+    IOUtils: {
+      readUTF8: async () => {
+        fileReads++;
+        return JSON.stringify({
+          ...policy,
+          apiBase: "https://other.example.test/v1",
+        });
+      },
+    },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "__fixedEnterpriseProvider__");
+  });
+  const getPref = Zotero.Prefs.get;
+  Zotero.Prefs.get = (name: string) =>
+    name.endsWith(".enterpriseManualModel")
+      ? JSON.stringify({ apiBase, model: "old" })
+      : getPref(name);
+  await initializeEnterprisePolicy();
+  assert.equal(isEnterpriseMode(), true);
+  assert.equal(isRuntimeConversationSystemEnabled("codex"), false);
+  assert.throws(() => setEnterpriseManualModel("other"), /fixed/);
+  assert.throws(() => setEnterpriseManualModel(null), /fixed/);
+  const { elements, unload } = await openSettings();
+  t.after(unload);
+  assert.equal(elements["llmforzotero-managed-model-controls"].hidden, true);
+  assert.equal(elements["llmforzotero-managed-model"].disabled, true);
+  assert.equal(elements["llmforzotero-managed-refresh"].disabled, true);
+  assert.equal(elements["llmforzotero-managed-key"].disabled, false);
+  assert.match(
+    elements["llmforzotero-managed-status"].textContent,
+    /org\/fixed:7b/,
+  );
+  await refreshManagedModelEntries();
+  assert.deepEqual(
+    getRuntimeModelEntries().map((entry) => entry.model),
+    [model],
+  );
+  assert.equal(requests.length, 0);
+  await callLLM({ prompt: "synthetic", apiKey: "ignored" });
+  assert.equal(
+    new Headers(requests[0].init.headers).has("authorization"),
+    false,
+  );
+  await setEnterpriseUserKey("personal");
+  await initializeEnterprisePolicy();
+  await callLLMStream({ prompt: "synthetic" }, () => {});
+  assert.equal(
+    new Headers(requests[1].init.headers).get("authorization"),
+    "Bearer personal",
+  );
+  await setEnterpriseUserKey(null);
+  await callLLM({ prompt: "synthetic" });
+  assert.equal(
+    new Headers(requests[2].init.headers).has("authorization"),
+    false,
+  );
+  await assert.rejects(
+    callLLM({ prompt: "synthetic", model: "old" }),
+    /blocked/,
+  );
+  await assert.rejects(
+    callLLM({ prompt: "synthetic", apiBase: "https://other.example.test/v1" }),
+    /blocked/,
+  );
+  await assert.rejects(
+    sendProviderRequest({
+      url: apiBase + "/chat/completions",
+      init: {
+        method: "POST",
+        body: JSON.stringify({ model: "old", messages: [] }),
+      },
+      fetchFn: mockFetch as typeof fetch,
+      scope: { operationId: "test" },
+    }),
+  );
+  assert.equal(requests.length, 3);
+  for (const request of requests) {
+    assert.equal(request.url, apiBase + "/chat/completions");
+    assert.equal(JSON.parse(String(request.init.body)).model, model);
+    assert.equal(request.init.redirect, "error");
+  }
+  assert.equal(fileReads, 0);
+});
+
+test("invalid embedded settings block requests even with a valid policy file", async (t) => {
+  Object.assign(globalThis, {
+    __fixedEnterpriseProvider__: { apiBase, model: "" },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "__fixedEnterpriseProvider__");
+  });
+  await initializeEnterprisePolicy();
+  assert.equal(enterpriseStatus().kind, "blocked");
+  await refreshManagedModelEntries();
+  await assert.rejects(callLLM({ prompt: "synthetic" }));
+  assert.equal(requests.length, 0);
 });

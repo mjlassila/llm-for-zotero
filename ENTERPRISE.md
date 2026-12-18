@@ -1,11 +1,40 @@
 # Lock LLM for Zotero to one OpenAI-compatible provider
 
-Use the policy-required build on managed machines. Users keep the chat model
-picker or enter a model ID manually. An administrator chooses the service,
-which must enforce model access. This follows the system policy approach in
+Use **Enterprise Fixed** to lock both the API base and model at build time.
+Use the **policy-required build** for an administrator-managed policy file
+with user-selectable models. The service must enforce model access in both cases. This follows the system policy approach in
 [OpenChamber Enterprise mode](https://github.com/openchamber/openchamber/blob/main/packages/docs/content/docs/security.mdx#enterprise-mode).
 
-## Install
+## Enterprise Fixed
+
+On a trusted build machine, replace both example values with the approved
+OpenAI-compatible API base and exact model ID. Run from the repository root.
+
+```sh
+npm ci
+LLM_API_BASE='http://127.0.0.1:8000/v1' \
+LLM_MODEL_ID='org/model:7b' \
+npm run build:enterprise-fixed
+```
+
+Install `.scaffold/build/llm-for-zotero-enterprise-fixed.xpi` in Zotero.
+The build requires both values. Use HTTPS for network services. HTTP is
+allowed only on loopback. Omit `/chat/completions`, `/models`, query strings
+and credentials. The URL and model ID are visible to anyone with the XPI.
+
+The fixed build ignores all `policy.json` files, including their keys, and
+any previously saved model. Settings displays the URL and model read-only.
+Users can save or clear a personal API key as described below. An existing
+personal key for the same API base is reused. No API key is embedded.
+
+The plugin skips discovery and sends chat requests only to the embedded
+base with the fixed model. A failure cannot switch models or providers.
+To change either value, rebuild and redeploy. The XPI shares the plugin ID
+with other builds and replaces them on installation. It uses the managed
+update URL and requires administrator-distributed updates. Keep a copy of
+the XPI before the next build clears the output directory.
+
+## Install the policy-required build
 
 1. On a trusted build machine, use Node 24 and run the following in the repository root.
    The environment variable applies **at build time**. It cannot change a running plugin.
@@ -68,7 +97,7 @@ which must enforce model access. This follows the system policy approach in
 
 ## User API keys
 
-If the policy omits `apiKey` or leaves it empty, users can enter a personal token
+In Enterprise Fixed, or if the policy omits `apiKey` or leaves it empty, users can enter a personal token
 in **Settings → llm-for-zotero → API key**. Check the displayed endpoint,
 paste the token without the Bearer prefix and click **Save API key**.
 The field goes blank. Model discovery retries unless a manual model is selected.
@@ -83,7 +112,7 @@ If the saved key cannot be read, requests stop. Unlock credential storage
 and restart Zotero, or replace or clear the key. With neither key present,
 requests omit Authorization.
 
-## Manual model selection
+## Manual model selection for file-based policies
 
 Automatic discovery runs by default. You can enter a model ID even if the
 first discovery request fails. The plugin saves the ID locally for the approved
@@ -124,7 +153,7 @@ home-directory policy and use the machine paths above.
   file is absent at startup**. Either build locks on an unreadable or malformed
   policy, including one missing `enterpriseMode: true` or a valid `apiBase`.
   On unmanaged machines install the standard build without a policy.
-- Restart Zotero after installing or changing policy. Managed requests reread
+- Restart Zotero after installing or changing a file-based policy. These builds reread
   the policy before dispatch. A changed endpoint or key, deletion or a read
   failure blocks new requests until restart. This does not recall in-flight data.
 - The server must support `POST /chat/completions` including streaming.

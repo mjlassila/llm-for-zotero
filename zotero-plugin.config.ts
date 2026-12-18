@@ -3,6 +3,7 @@ import { cp } from "node:fs/promises";
 import { join } from "node:path";
 import { defineConfig } from "zotero-plugin-scaffold";
 import pkg from "./package.json";
+import { fixedEnterpriseProvider } from "./src/utils/enterpriseConfig";
 import { writeClaudeBridgeNotices } from "./scripts/claude-bridge-notices.mjs";
 import { findPrefClassificationProblems } from "./scripts/check-pref-classification";
 import { verifyManagedXpi, managedUpdateURL } from "./scripts/managed-xpi.mjs";
@@ -11,8 +12,20 @@ import { patchGeneratedFileTracker } from "./scripts/workflow-test-file-tracker.
 import { patchGeneratedWorkflowTestReporter } from "./scripts/workflow-test-reporter.mjs";
 import { applyWorkflowTestSelection } from "./scripts/workflow-test-selection.mjs";
 
+// Only the dedicated npm command opts in. Having these values present
+// in the shell must not change any other build.
+const fixedProvider =
+  process.env.npm_lifecycle_event === "build:enterprise-fixed"
+    ? fixedEnterpriseProvider(
+        process.env.LLM_API_BASE,
+        process.env.LLM_MODEL_ID,
+      )
+    : null;
+if (fixedProvider && process.env.NODE_ENV !== "production")
+  throw new Error("The fixed enterprise build requires production mode.");
+
 const requireEnterprisePolicy =
-  process.env.LLM_FOR_ZOTERO_REQUIRE_POLICY === "1";
+  fixedProvider !== null || process.env.LLM_FOR_ZOTERO_REQUIRE_POLICY === "1";
 
 const webChatLiveTestsEnabled = process.env.LLM_FOR_ZOTERO_WEBCHAT_LIVE === "1";
 // Live agent tests call a real model with the user's own credentials, so they
@@ -39,6 +52,7 @@ export default defineConfig({
   source: ["src", "addon"],
   dist: ".scaffold/build",
   name: pkg.config.addonName,
+  ...(fixedProvider ? { xpiName: "llm-for-zotero-enterprise-fixed" } : {}),
   id: pkg.config.addonID,
   namespace: pkg.config.addonRef,
   updateURL:
@@ -78,6 +92,9 @@ export default defineConfig({
     assets: ["addon/**/*.*"],
     define: {
       ...pkg.config,
+      ...(fixedProvider
+        ? { addonName: pkg.config.addonName + " (Enterprise Fixed)" }
+        : {}),
       author: pkg.author,
       description: pkg.description,
       homepage: pkg.homepage,
@@ -100,6 +117,7 @@ export default defineConfig({
           : {}),
         define: {
           __env__: `"${process.env.NODE_ENV}"`,
+          __fixedEnterpriseProvider__: JSON.stringify(fixedProvider),
           __requireEnterprisePolicy__: JSON.stringify(requireEnterprisePolicy),
           __behaviorSuiteRequest__: JSON.stringify(
             process.env.LLM_FOR_ZOTERO_BEHAVIOR_REQUEST || "",

@@ -24,6 +24,7 @@
     "start": "zotero-plugin serve",
     "postinstall": "npm --prefix packages/claude-bridge ci --no-audit --no-fund",
     "build": "zotero-plugin build",
+    "build:enterprise-fixed": "zotero-plugin build",
     "build:dev": "zotero-plugin build --dev && node scripts/pack-development.mjs",
     "test:enterprise": "node --import tsx --test test/enterprisePolicy.test.ts",
     "check:architecture": "node scripts/check-architecture-boundaries.cjs",

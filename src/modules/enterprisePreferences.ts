@@ -17,6 +17,7 @@ export function registerEnterprisePreferences(doc: Document) {
   const button = doc.getElementById(
     prefix + "refresh",
   ) as HTMLButtonElement | null;
+  const modelControls = doc.getElementById(prefix + "model-controls");
   const input = doc.getElementById(prefix + "model") as HTMLInputElement | null;
   const save = doc.getElementById(prefix + "save") as HTMLButtonElement | null;
   const key = doc.getElementById(prefix + "key") as HTMLInputElement | null;
@@ -44,10 +45,12 @@ export function registerEnterprisePreferences(doc: Document) {
   if (initial.kind === "managed") input.value = initial.manualModel;
   const render = () => {
     const policy = enterpriseStatus();
+    const fixed = policy.kind === "managed" && Boolean(policy.fixedModel);
+    if (modelControls) modelControls.hidden = fixed;
     input.disabled =
       save.disabled =
       button.disabled =
-        policy.kind !== "managed";
+        policy.kind !== "managed" || fixed;
     key.disabled = applyKey.disabled =
       policy.kind !== "managed" || policy.keySource === "policy";
     clearKey.disabled =
@@ -71,6 +74,10 @@ export function registerEnterprisePreferences(doc: Document) {
           : policy.keySource === "saved"
             ? "API key saved for this provider. Enter a new key to replace it."
             : "Optional. Enter the key without the Bearer prefix. It stays saved until you clear it.";
+    if (policy.fixedModel) {
+      status.textContent = "Fixed model ID: " + policy.fixedModel;
+      return;
+    }
     button.textContent = policy.manualModel
       ? "Use automatic discovery"
       : "Refresh models";
@@ -109,6 +116,7 @@ export function registerEnterprisePreferences(doc: Document) {
       applyKey.click();
     }
   };
+  if (initial.kind === "managed" && initial.fixedModel) return;
   save.onclick = () => {
     try {
       setEnterpriseManualModel(input.value);
